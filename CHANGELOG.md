@@ -1,3 +1,10 @@
+# [1.2.0](https://github.com/ejames17/channel-sync-for-homey/compare/v1.1.4...v1.2.0) (2026-12-29)
+
+
+### Features
+
+* **pricing:** add direct booking web rate adjustments (global, area/taxonomy & per-listing overrides) ([#12](https://github.com/ejames17/channel-sync-for-homey/issues/12)) ([94190e6](https://github.com/ejames17/channel-sync-for-homey/commit/94190e6d860737af2da5ea1e2c81beb739066d43))
+
 ## [1.1.4](https://github.com/ejames17/channel-sync-for-homey/compare/v1.1.3...v1.1.4) (2026-09-20)
 
 
