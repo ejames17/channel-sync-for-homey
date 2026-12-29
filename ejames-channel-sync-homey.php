@@ -121,6 +121,8 @@ final class Homey_Channel_Sync {
 					$class_path = 'includes/core/class-homey-channel-sync-cron.php';
 				} elseif ( 'Homey_Sync_Logger' === $class_name ) {
 					$class_path = 'includes/core/class-homey-sync-logger.php';
+				} elseif ( 'Homey_Channel_Sync_Rate_Adjuster' === $class_name ) {
+					$class_path = 'includes/core/class-homey-channel-sync-rate-adjuster.php';
 				}
 
 				if ( ! empty( $class_path ) ) {
@@ -165,17 +167,20 @@ final class Homey_Channel_Sync {
 		// Load default settings if not already defined
 		$existing_options = get_option( 'ejames_channel_sync_options' );
 		if ( false === $existing_options ) {
-			$default_settings = array(
-				'active_channel'                 => 'beds24',
-				'beds24_auth_method'             => 'exchange', // 'exchange' or 'longlife'
-				'beds24_invite_code'             => '',
-				'beds24_access_token'            => '',
-				'beds24_access_token_expires_at' => 0,
-				'beds24_refresh_token'           => '',
-				'feature_price_sync'             => '0',
-				'feature_booking_ingestion'      => '0',
-				'cron_schedule'                  => 'twicedaily',
-				'enable_debug_log'               => '0',
+			$default_settings = array_merge(
+				array(
+					'active_channel'                 => 'beds24',
+					'beds24_auth_method'             => 'exchange', // 'exchange' or 'longlife'
+					'beds24_invite_code'             => '',
+					'beds24_access_token'            => '',
+					'beds24_access_token_expires_at' => 0,
+					'beds24_refresh_token'           => '',
+					'feature_price_sync'             => '0',
+					'feature_booking_ingestion'      => '0',
+					'cron_schedule'                  => 'twicedaily',
+					'enable_debug_log'               => '0',
+				),
+				Homey_Channel_Sync_Rate_Adjuster::get_default_options()
 			);
 			update_option( 'ejames_channel_sync_options', $default_settings );
 		}
@@ -213,14 +218,36 @@ final class Homey_Channel_Sync {
 
 		$options            = get_option( 'ejames_channel_sync_options', array() );
 		$feature_price_sync = ! empty( $options['feature_price_sync'] ) && '1' === $options['feature_price_sync'];
+		$show_strikethrough = $feature_price_sync
+			&& '1' === (string) ( $options['rate_adjustment_enabled'] ?? '0' )
+			&& '1' === (string) ( $options['rate_adjustment_show_strikethrough'] ?? '0' );
+
+		// Helper to convert YYYY-MM-DD raw PMS rates meta into timestamp-keyed map matching homey_custom_period.
+		$convert_raw_rates_to_timestamps = static function ( $raw_rates ): array {
+			$map = array();
+			if ( ! is_array( $raw_rates ) ) {
+				return $map;
+			}
+			foreach ( $raw_rates as $date_str => $raw_price ) {
+				try {
+					$dt                = new DateTime( (string) $date_str );
+					$ts                = $dt->getTimestamp();
+					$map[ $ts ]        = (float) $raw_price;
+				} catch ( Exception $e ) {
+					continue;
+				}
+			}
+			return $map;
+		};
 
 		// Fetch the synchronized daily custom periods array
 		$custom_periods = get_post_meta( $post_id, 'homey_custom_period', true );
 
 		// If on booking/checkout pages, we might need custom periods of the listing currently being booked.
 		// We pull custom periods for all mapped listings, nested securely by Listing ID, to prevent timestamp key collisions
-		$pooled_periods = array();
-		$booking_types  = array();
+		$pooled_periods     = array();
+		$pooled_raw_periods = array();
+		$booking_types      = array();
 
 		if ( is_singular( 'listing' ) ) {
 			$booking_type = get_post_meta( $post_id, 'homey_booking_type', true );
@@ -229,6 +256,13 @@ final class Homey_Channel_Sync {
 			}
 			if ( is_array( $custom_periods ) ) {
 				$pooled_periods[ $post_id ] = $custom_periods;
+			}
+			if ( $show_strikethrough ) {
+				$raw_meta = get_post_meta( $post_id, Homey_Channel_Sync_Rate_Adjuster::META_RAW_DAILY_RATES, true );
+				$raw_map  = $convert_raw_rates_to_timestamps( $raw_meta );
+				if ( ! empty( $raw_map ) ) {
+					$pooled_raw_periods[ $post_id ] = $raw_map;
+				}
 			}
 			$booking_types[ $post_id ] = $booking_type;
 		} else {
@@ -254,6 +288,13 @@ final class Homey_Channel_Sync {
 					$list_periods = get_post_meta( $lst->ID, 'homey_custom_period', true );
 					if ( is_array( $list_periods ) ) {
 						$pooled_periods[ $lst->ID ] = $list_periods;
+					}
+					if ( $show_strikethrough ) {
+						$raw_meta = get_post_meta( $lst->ID, Homey_Channel_Sync_Rate_Adjuster::META_RAW_DAILY_RATES, true );
+						$raw_map  = $convert_raw_rates_to_timestamps( $raw_meta );
+						if ( ! empty( $raw_map ) ) {
+							$pooled_raw_periods[ $lst->ID ] = $raw_map;
+						}
 					}
 				}
 			}
@@ -342,6 +383,17 @@ final class Homey_Channel_Sync {
 				margin-bottom: 0;
 				display: inline;
 			}
+			.homey-pms-anchor-price {
+				color: #94a3b8;
+				font-size: 0.82em;
+				font-weight: 400;
+				margin-right: 4px;
+				text-decoration: line-through;
+			}
+			.overlay-booking-price .homey-pms-anchor-price {
+				font-size: 0.78em;
+				margin-right: 3px;
+			}
 		";
 
 		// Register and enqueue dummy frontend style handle, then attach inline CSS
@@ -349,15 +401,27 @@ final class Homey_Channel_Sync {
 		wp_enqueue_style( 'homey-sync-frontend-styles' );
 		wp_add_inline_style( 'homey-sync-frontend-styles', $css_code );
 
+		$frontend_i18n = array(
+			'dailyPricingDetails' => __( 'Daily Pricing Details:', 'ejames-channel-sync-homey' ),
+			'fromPrefix'          => __( 'From', 'ejames-channel-sync-homey' ),
+			'nightlySuffix'       => __( '/Nightly', 'ejames-channel-sync-homey' ),
+		);
+
 		// Javascript Overlays Code
 		$js_code = "
 			window.homeyCustomPeriodPrice = " . wp_json_encode( $pooled_periods ) . ";
+			window.homeyRawPeriodPrice = " . wp_json_encode( $pooled_raw_periods ) . ";
 			window.homeyListingBookingTypes = " . wp_json_encode( $booking_types ) . ";
 			window.homeyPriceSyncEnabled = " . ( $feature_price_sync ? 'true' : 'false' ) . ";
+			window.homeyShowStrikethroughPrice = " . ( $show_strikethrough ? 'true' : 'false' ) . ";
+			window.homeyFrontendI18n = " . wp_json_encode( $frontend_i18n ) . ";
 
 			jQuery(document).ready(function($) {
 				var rawPeriods = window.homeyCustomPeriodPrice || {};
+				var rawPmsPeriodsAll = window.homeyRawPeriodPrice || {};
 				var bookingTypes = window.homeyListingBookingTypes || {};
+				var showStrikethrough = !!window.homeyShowStrikethroughPrice;
+				var feI18n = window.homeyFrontendI18n || {};
 				var listingId = $('.homey-pms-row').first().data('listing-id') || $('#listing_id').val() || new URLSearchParams(window.location.search).get('listing_id') || new URLSearchParams(window.location.search).get('p') || '';
 
 				// Extract bookingType and check if it's nightly or daily
@@ -379,12 +443,15 @@ final class Homey_Channel_Sync {
 
 				// Extract customPeriod specifically for the active listingId, or fallback to first available
 				var customPeriod = {};
+				var rawPmsPeriod = {};
 				if (listingId && rawPeriods[listingId]) {
 					customPeriod = rawPeriods[listingId];
+					rawPmsPeriod = rawPmsPeriodsAll[listingId] || {};
 				} else {
 					var firstKeyPeriod = Object.keys(rawPeriods)[0];
 					if (firstKeyPeriod && typeof rawPeriods[firstKeyPeriod] === 'object' && !Array.isArray(rawPeriods[firstKeyPeriod])) {
 						customPeriod = rawPeriods[firstKeyPeriod];
+						rawPmsPeriod = rawPmsPeriodsAll[firstKeyPeriod] || {};
 					} else {
 						customPeriod = rawPeriods;
 					}
@@ -421,11 +488,123 @@ final class Homey_Channel_Sync {
 				// Trigger calendar render check initially
 				setTimeout(injectCalendarPrices, 500);
 
-				// Re-trigger calendar render check when months navigate
-				$(document).on('click', '.next-month, .prev-month', function() {
-					setTimeout(injectCalendarPrices, 800);
-					setTimeout(updateHeaderPrice, 800);
+				// Re-trigger calendar render check when months navigate or mobile booking overlay opens
+				$(document).on('click', '.next-month, .prev-month, #trigger-overlay-booking-form', function() {
+					setTimeout(injectCalendarPrices, 500);
+					setTimeout(updateHeaderPrice, 500);
 				});
+
+				// Helper: read active check-in / check-out date across desktop sidebar, mobile overlay, and Page 2 URL params
+				function getActiveDateValue(selectors, urlParamKeys) {
+					var visibleVal = '';
+					var fallbackVal = '';
+					$(selectors).each(function() {
+						var v = ($(this).val() || '').trim();
+						if (!v) {
+							return;
+						}
+						if (!fallbackVal) {
+							fallbackVal = v;
+						}
+						if ($(this).is(':visible') && !visibleVal) {
+							visibleVal = v;
+						}
+					});
+					if (visibleVal || fallbackVal) {
+						return visibleVal || fallbackVal;
+					}
+					if (urlParamKeys && urlParamKeys.length) {
+						var params = new URLSearchParams(window.location.search);
+						for (var i = 0; i < urlParamKeys.length; i++) {
+							var pv = (params.get(urlParamKeys[i]) || '').trim();
+							if (pv) {
+								return pv;
+							}
+						}
+					}
+					return '';
+				}
+
+				// Helper: parse YYYY-MM-DD or DD-MM-YYYY date strings to UTC Date
+				function parseUtcDateStr(dateStr) {
+					if (!dateStr) return null;
+					var parts = String(dateStr).trim().split(/[-/]/);
+					if (parts.length !== 3) return null;
+					var y, m, d;
+					if (parts[0].length === 4) {
+						y = parseInt(parts[0], 10);
+						m = parseInt(parts[1], 10) - 1;
+						d = parseInt(parts[2], 10);
+					} else {
+						y = parseInt(parts[2], 10);
+						m = parseInt(parts[1], 10) - 1;
+						d = parseInt(parts[0], 10);
+					}
+					var dt = new Date(Date.UTC(y, m, d));
+					return isNaN(dt.getTime()) ? null : dt;
+				}
+
+				// Public JS helper for downstream plugins (e.g. promo/checkout widgets) to query direct web rate savings
+				window.homeyChannelSyncGetDirectSavings = function(targetListingId, arriveStr, departStr) {
+					var lid = targetListingId || listingId;
+					var periods = (lid && rawPeriods[lid]) ? rawPeriods[lid] : customPeriod;
+					var rawMap = (lid && rawPmsPeriodsAll[lid]) ? rawPmsPeriodsAll[lid] : rawPmsPeriod;
+					if (!periods || !rawMap || $.isEmptyObject(periods) || $.isEmptyObject(rawMap)) {
+						return null;
+					}
+					var startDt = parseUtcDateStr(arriveStr);
+					var endDt = parseUtcDateStr(departStr);
+					if (!startDt || !endDt || startDt >= endDt) {
+						return null;
+					}
+					var cur = new Date(startDt.getTime());
+					var nights = 0;
+					var matched = 0;
+					var sumAdj = 0;
+					var sumRaw = 0;
+					while (cur < endDt) {
+						var ts = Date.UTC(cur.getUTCFullYear(), cur.getUTCMonth(), cur.getUTCDate()) / 1000;
+						if (periods[ts] && periods[ts]['night_price'] !== undefined) {
+							var adjVal = parseFloat(periods[ts]['night_price']);
+							if (!isNaN(adjVal)) {
+								sumAdj += adjVal;
+								nights++;
+								if (rawMap[ts] !== undefined) {
+									var rawVal = parseFloat(rawMap[ts]);
+									if (!isNaN(rawVal)) {
+										sumRaw += rawVal;
+										matched++;
+									}
+								}
+							}
+						}
+						cur.setUTCDate(cur.getUTCDate() + 1);
+					}
+					if (nights === 0 || matched !== nights) {
+						return null;
+					}
+					var diff = sumRaw > sumAdj ? (sumRaw - sumAdj) : 0;
+					return {
+						nightCount: nights,
+						rawMatched: matched,
+						totalRaw: Math.round(sumRaw * 100) / 100,
+						totalAdjusted: Math.round(sumAdj * 100) / 100,
+						savings: Math.round(diff * 100) / 100
+					};
+				};
+
+				// Helper: parse currency symbol and numeric amount from a formatted price string
+				function parseCurrencyAndAmount(text) {
+					var str = (text || '').trim();
+					var symbol = '$';
+					var symMatch = str.match(/^[-+\\s]*([^0-9.,\\s]+)/) || str.match(/([^0-9.,\\s\\-+]+)\\s*[0-9]/);
+					if (symMatch && symMatch[1]) {
+						symbol = symMatch[1].trim();
+					}
+					var numMatch = str.match(/([0-9][0-9,]*(?:\\.[0-9]+)?)/);
+					var amount = numMatch ? parseFloat(numMatch[1].replace(/,/g, '')) : NaN;
+					return { symbol: symbol, amount: amount };
+				}
 
 				// Helper function to format date strings to human-friendly layout (e.g. Friday, August 21)
 				function formatFriendlyDate(dateStr) {
@@ -462,9 +641,9 @@ final class Homey_Channel_Sync {
 							return;
 						}
 
-						// Fetch start and end date boundaries defensively (uses both ID and Class fallbacks)
-						var arriveVal = $('.check_in_date').val() || $('input[name=\"arrive\"]').val() || $('#check_in_date').val() || $('#arrive').val() || '';
-						var departVal = $('.check_out_date').val() || $('input[name=\"depart\"]').val() || $('#check_out_date').val() || $('#depart').val() || '';
+						// Fetch start and end date boundaries defensively (supports desktop sidebar, mobile overlay, and Page 2 URL params)
+						var arriveVal = getActiveDateValue('.check_in_date, input[name=\"arrive\"], #check_in_date, #arrive', ['check_in', 'arrive']);
+						var departVal = getActiveDateValue('.check_out_date, input[name=\"depart\"], #check_out_date, #depart', ['check_out', 'depart']);
 
 						if (!arriveVal || !departVal) {
 							return;
@@ -515,11 +694,14 @@ final class Homey_Channel_Sync {
 						$('.homey-pms-daily-breakdown-box').remove();
 
 						var breakdownHtml = '<div class=\"homey-pms-daily-breakdown-box\" style=\"display:none;\">';
-						breakdownHtml += '<strong>Daily Pricing Details:</strong>';
+						breakdownHtml += '<strong>' + (feI18n.dailyPricingDetails || 'Daily Pricing Details:') + '</strong>';
 						breakdownHtml += '<ul>';
 
 						var current = new Date(arriveDate.getTime());
 						var nightCount = 0;
+						var totalAdjNights = 0;
+						var totalRawNights = 0;
+						var rawNightsMatched = 0;
 
 						while (current < departDate) {
 							var y = current.getUTCFullYear();
@@ -529,16 +711,27 @@ final class Homey_Channel_Sync {
 
 							var price = null;
 							if (customPeriod[dateUtc]) {
-								price = customPeriod[dateUtc]['night_price'];
+								price = parseFloat(customPeriod[dateUtc]['night_price']);
 							}
+							var rawPrice = (showStrikethrough && rawPmsPeriod && rawPmsPeriod[dateUtc] !== undefined)
+								? parseFloat(rawPmsPeriod[dateUtc])
+								: null;
 
 							var mString = (m + 1 < 10) ? '0' + (m + 1) : (m + 1);
 							var dString = (d < 10) ? '0' + d : d;
 							var dateString = y + '-' + mString + '-' + dString;
 							var friendlyDate = formatFriendlyDate(dateString);
 
-							if (price !== null) {
-								breakdownHtml += '<li><span>' + friendlyDate + '</span> <strong>$' + price.toFixed(2) + '</strong></li>';
+							if (price !== null && !isNaN(price)) {
+								totalAdjNights += price;
+								if (rawPrice !== null && !isNaN(rawPrice)) {
+									totalRawNights += rawPrice;
+									rawNightsMatched++;
+								}
+								var anchorHtml = (rawPrice !== null && !isNaN(rawPrice) && rawPrice > price)
+									? '<del class=\"homey-pms-anchor-price\">$' + rawPrice.toFixed(2) + '</del> '
+									: '';
+								breakdownHtml += '<li><span>' + friendlyDate + '</span> <span>' + anchorHtml + '<strong>$' + price.toFixed(2) + '</strong></span></li>';
 								nightCount++;
 							}
 
@@ -548,47 +741,82 @@ final class Homey_Channel_Sync {
 						breakdownHtml += '</ul>';
 						breakdownHtml += '</div>';
 
+						var rawWebSavingsUsd = (showStrikethrough && nightCount > 0 && rawNightsMatched === nightCount && totalRawNights > totalAdjNights)
+							? (totalRawNights - totalAdjNights)
+							: 0;
+
 						if (nightCount > 0) {
-							// Embed breakdown directly inside #collapseExample details dropdown (Listing details page)
-							var firstPriceItem = $('#collapseExample ul li.homey_price_first, .payment-list-price-detail-note .homey_price_first, li.homey_price_first, .payment-list li.homey_price_first');
+							// Embed breakdown directly inside #collapseExample details dropdown (Listing details page & Page 2 Instant Booking)
+							var firstPriceItem = $('#collapseExample ul li.homey_price_first, .collapseExample ul li.homey_price_first, .payment-list-price-detail-note .homey_price_first, li.homey_price_first, .payment-list li.homey_price_first');
 							if (firstPriceItem.length > 0) {
 								// Format and insert individual breakdown boxes for each matched item
 								firstPriceItem.each(function() {
 									var item = $(this);
-									
+
+									// Preserve original span text & clean label once for idempotent re-renders
+									if (!item.data('pms-orig-price-html')) {
+										var origSpan = item.children('span').last();
+										item.data('pms-orig-price-html', origSpan.length ? origSpan.html() : '');
+										item.data('pms-orig-price-text', origSpan.length ? origSpan.text().trim() : '');
+										var rawText = item.clone().children('span').remove().end().text();
+										var cleanLbl = rawText.replace(/\\(with custom[^\\)]+\\)/g, '').replace(/\\$[0-9.,]+/g, '').trim();
+										item.data('pms-orig-label', cleanLbl);
+									}
+
+									var origPriceText = item.data('pms-orig-price-text') || '';
+									var origPriceHtml = item.data('pms-orig-price-html') || origPriceText;
+									var cleanLabel = item.data('pms-orig-label') || '';
+
+									var parsedDisplayed = parseCurrencyAndAmount(origPriceText);
+									var activeCurrency = parsedDisplayed.symbol || '$';
+									var fxRatio = 1.0;
+									if (!isNaN(parsedDisplayed.amount) && parsedDisplayed.amount > 0 && totalAdjNights > 0) {
+										var candidateRatio = parsedDisplayed.amount / totalAdjNights;
+										if (Math.abs(candidateRatio - 1.0) >= 0.01) {
+											fxRatio = candidateRatio;
+										}
+									}
+
+									var displayRawNights = totalRawNights * fxRatio;
+									var displayWebSavings = rawWebSavingsUsd * fxRatio;
+
+									// Build right-aligned nights price span (with struck-through raw PMS subtotal when discounted)
+									var nightsPriceInner = origPriceHtml;
+									if (showStrikethrough && displayWebSavings > 0.005) {
+										nightsPriceInner = '<del class=\"homey-pms-anchor-price\">' + activeCurrency + displayRawNights.toFixed(2) + '</del> ' + origPriceHtml;
+									}
+
 									// Clean up any existing breakdown box specifically for this item
 									item.next('.homey-pms-daily-breakdown-box').remove();
 									$(breakdownHtml).insertAfter(item);
 
-									if (!item.hasClass('pms-formatted')) {
-										item.addClass('pms-formatted');
-										var spanVal = item.find('span').prop('outerHTML') || '';
-										var rawText = item.text();
-										var cleanLabel = rawText.replace(/\\(with custom[^\\)]+\\)/g, '').replace(/\\$[0-9.,]+/g, '').trim();
+									item.addClass('pms-formatted');
+									var arrowChar = item.next('.homey-pms-daily-breakdown-box').is(':visible') ? '▲' : '▼';
+									item.html(
+										cleanLabel +
+										' <span class=\"homey-pms-toggle-arrow\" style=\"color:#f15a24; font-size:10px; margin-left:4px; float:none;\">' + arrowChar + '</span>' +
+										'<span class=\"homey-pms-nights-price-wrap\">' + nightsPriceInner + '</span>'
+									);
+									item.css({ 'cursor': 'pointer', 'user-select': 'none' });
 
-										// Build the toggleable header
-										item.html(cleanLabel + ' <span class=\"homey-pms-toggle-arrow\" style=\"color:#f15a24; font-size:10px; margin-left:4px;\">▼</span>' + spanVal);
-										item.css({ 'cursor': 'pointer', 'user-select': 'none' });
+									// Add direct click listener to bypass any propagation block from other scripts
+									item.off('click').on('click', function(e) {
+										e.stopPropagation();
+										e.preventDefault();
 
-										// Add direct click listener to bypass any propagation block from other scripts
-										item.off('click').on('click', function(e) {
-											e.stopPropagation();
-											e.preventDefault();
+										var arrow = item.find('.homey-pms-toggle-arrow');
+										var breakdown = item.next('.homey-pms-daily-breakdown-box');
 
-											var arrow = item.find('.homey-pms-toggle-arrow');
-											var breakdown = item.next('.homey-pms-daily-breakdown-box');
-
-											if (breakdown.length > 0) {
-												breakdown.slideToggle(200, function() {
-													if (breakdown.is(':visible')) {
-														arrow.text('▲');
-													} else {
-														arrow.text('▼');
-													}
-												});
-											}
-										});
-									}
+										if (breakdown.length > 0) {
+											breakdown.slideToggle(200, function() {
+												if (breakdown.is(':visible')) {
+													arrow.text('▲');
+												} else {
+													arrow.text('▼');
+												}
+											});
+										}
+									});
 								});
 							} else {
 								// Backup append inside the multi-step checkout sidebar widget details
@@ -610,9 +838,9 @@ final class Homey_Channel_Sync {
 							return;
 						}
 
-						// Target only the main listing's price elements (e.g. active booking sidebar and main listing headers)
-						// This strictly isolates changes to the booking widget/sidebar and main listing title block, preventing any leaks to similar listings or other grids.
-						var priceHeader = $('#homey_booking_cost .item-price, .sidebar-booking-module .item-price, .booking-sidebar .item-price, .single-list-header .item-price, .listing-header-block .item-price, .listing-price-wrap .item-price');
+						// Target main listing's price elements across desktop sidebar, headers, and mobile sticky booking bar
+						// Strictly isolated from similar listings and archive grids to prevent price leaks.
+						var priceHeader = $('#homey_booking_cost .item-price, .sidebar-booking-module .item-price, .booking-sidebar .item-price, .single-list-header .item-price, .listing-header-block .item-price, .listing-price-wrap .item-price, .overlay-booking-btn .overlay-booking-price');
 						if (priceHeader.length === 0) {
 							return;
 						}
@@ -637,9 +865,9 @@ final class Homey_Channel_Sync {
 							currencySymbol = symbolMatch[1].trim();
 						}
 
-						// Check check-in and check-out dates
-						var arriveVal = $('.check_in_date').val() || $('input[name=\"arrive\"]').val() || $('#check_in_date').val() || $('#arrive').val() || '';
-						var departVal = $('.check_out_date').val() || $('input[name=\"depart\"]').val() || $('#check_out_date').val() || $('#depart').val() || '';
+						// Check check-in and check-out dates (works across desktop sidebar, mobile overlay, and Page 2 URL params)
+						var arriveVal = getActiveDateValue('.check_in_date, input[name=\"arrive\"], #check_in_date, #arrive', ['check_in', 'arrive']);
+						var departVal = getActiveDateValue('.check_out_date, input[name=\"depart\"], #check_out_date, #depart', ['check_out', 'depart']);
 
 						if (arriveVal && departVal) {
 							var partsArrive = arriveVal.split(/[-/]/);
@@ -674,6 +902,8 @@ final class Homey_Channel_Sync {
 								if (!isNaN(arriveDate.getTime()) && !isNaN(departDate.getTime()) && arriveDate < departDate) {
 									var current = new Date(arriveDate.getTime());
 									var totalPrice = 0;
+									var totalRawPrice = 0;
+									var rawNightCount = 0;
 									var nightCount = 0;
 
 									while (current < departDate) {
@@ -686,6 +916,10 @@ final class Homey_Channel_Sync {
 										if (customPeriod && customPeriod[dateUtc]) {
 											price = parseFloat(customPeriod[dateUtc]['night_price']);
 										}
+										if (showStrikethrough && rawPmsPeriod && rawPmsPeriod[dateUtc] !== undefined) {
+											totalRawPrice += parseFloat(rawPmsPeriod[dateUtc]);
+											rawNightCount++;
+										}
 										totalPrice += price;
 										nightCount++;
 
@@ -694,7 +928,14 @@ final class Homey_Channel_Sync {
 
 									if (nightCount > 0) {
 										var average = totalPrice / nightCount;
-										var dynamicPriceString = currencySymbol + average.toFixed(2) + \"/Nightly\";
+										var anchorRangeHtml = '';
+										if (showStrikethrough && rawNightCount === nightCount) {
+											var rawAverage = totalRawPrice / rawNightCount;
+											if (rawAverage > average) {
+												anchorRangeHtml = '<del class=\"homey-pms-anchor-price\">' + currencySymbol + rawAverage.toFixed(2) + '</del> ';
+											}
+										}
+										var dynamicPriceString = anchorRangeHtml + currencySymbol + average.toFixed(2) + (feI18n.nightlySuffix || '/Nightly');
 										priceHeader.each(function() {
 											$(this).html(dynamicPriceString);
 										});
@@ -704,24 +945,72 @@ final class Homey_Channel_Sync {
 							}
 						}
 
-						// Default State (No dates selected): Prepend \"From \" before the lowest available nightly rate
+						// Default State (No dates selected): Prepend \"From \" before the lowest available future nightly rate
+						var nowDate = new Date();
+						var todayUtcSec = Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate()) / 1000;
 						var minPrice = null;
+						var minPriceTs = null;
+						var fallbackMinPrice = null;
+						var fallbackMinPriceTs = null;
 						if (customPeriod && !$.isEmptyObject(customPeriod)) {
 							for (var ts in customPeriod) {
 								if (customPeriod.hasOwnProperty(ts)) {
+									var tsNum = parseInt(ts, 10);
 									var dayPrice = parseFloat(customPeriod[ts]['night_price']);
-									if (dayPrice && (minPrice === null || dayPrice < minPrice)) {
-										minPrice = dayPrice;
+									if (!dayPrice) {
+										continue;
+									}
+									if (fallbackMinPrice === null || dayPrice < fallbackMinPrice) {
+										fallbackMinPrice = dayPrice;
+										fallbackMinPriceTs = ts;
+									}
+									if (!isNaN(tsNum) && tsNum >= todayUtcSec) {
+										if (minPrice === null || dayPrice < minPrice) {
+											minPrice = dayPrice;
+											minPriceTs = ts;
+										}
 									}
 								}
 							}
 						}
 
+						if (minPrice === null) {
+							minPrice = fallbackMinPrice;
+							minPriceTs = fallbackMinPriceTs;
+						}
+
 						var displayPrice = minPrice !== null ? minPrice : baseFallbackPrice;
 						if (displayPrice > 0) {
+							var defaultAnchorHtml = '';
+							if (showStrikethrough && minPriceTs !== null && rawPmsPeriod && rawPmsPeriod[minPriceTs] !== undefined) {
+								var rawMinPrice = parseFloat(rawPmsPeriod[minPriceTs]);
+								if (!isNaN(rawMinPrice) && rawMinPrice > displayPrice) {
+									defaultAnchorHtml = '<del class=\"homey-pms-anchor-price\">' + currencySymbol + rawMinPrice.toFixed(2) + '</del> ';
+								}
+							}
+							var fromLabel = (feI18n.fromPrefix || 'From') + ' ';
+							var nightlyLabel = feI18n.nightlySuffix || '/Nightly';
 							priceHeader.each(function() {
-								$(this).html(\"From \" + currencySymbol + displayPrice.toFixed(2) + \"/Nightly\");
+								$(this).html(fromLabel + defaultAnchorHtml + currencySymbol + displayPrice.toFixed(2) + nightlyLabel);
 							});
+
+							// Also reflect struck-through raw PMS anchor price inside #price-section Nightly row (visible on mobile & desktop)
+							if (defaultAnchorHtml) {
+								$('#price-section .detail-list li').first().each(function() {
+									var liEl = $(this);
+									if (liEl.find('.homey-pms-anchor-price').length === 0 && liEl.find('strong').length > 0) {
+										var strongEl = liEl.find('strong').first();
+										var listedMatch = strongEl.text().match(/([0-9.,]+)/);
+										var listedVal = listedMatch ? parseFloat(listedMatch[1].replace(/,/g, '')) : 0;
+										var todayRaw = (rawPmsPeriod && rawPmsPeriod[todayUtcSec] !== undefined)
+											? parseFloat(rawPmsPeriod[todayUtcSec])
+											: parseFloat(rawPmsPeriod[minPriceTs]);
+										if (listedVal > 0 && !isNaN(todayRaw) && todayRaw > listedVal) {
+											strongEl.before('<del class=\"homey-pms-anchor-price\">' + currencySymbol + todayRaw.toFixed(2) + '</del> ');
+										}
+									}
+								});
+							}
 						} else {
 							priceHeader.each(function() {
 								var el = $(this);
@@ -771,14 +1060,11 @@ final class Homey_Channel_Sync {
 						data = '';
 					}
 
-					if (url.indexOf('homey_calculate_booking_cost_ajax_nightly') !== -1 || url.indexOf('homey_calculate_booking_cost_ajax_day_date') !== -1) {
-						setTimeout(injectDailyBreakdown, 150);
-						setTimeout(injectDailyBreakdown, 500);
-						setTimeout(injectDailyBreakdown, 1000);
-						setTimeout(updateHeaderPrice, 150);
-						setTimeout(updateHeaderPrice, 500);
-						setTimeout(updateHeaderPrice, 1000);
-					} else if (data.indexOf('action=homey_calculate_booking_cost_ajax_nightly') !== -1 || data.indexOf('action=homey_calculate_booking_cost_ajax_day_date') !== -1) {
+					var isBookingCalc =
+						url.indexOf('homey_calculate_booking_cost') !== -1 ||
+						data.indexOf('action=homey_calculate_booking_cost') !== -1;
+
+					if (isBookingCalc) {
 						setTimeout(injectDailyBreakdown, 150);
 						setTimeout(injectDailyBreakdown, 500);
 						setTimeout(injectDailyBreakdown, 1000);

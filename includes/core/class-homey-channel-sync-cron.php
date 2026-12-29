@@ -76,7 +76,8 @@ class Homey_Channel_Sync_Cron {
 	 * @return array{success: bool, updated: int, message: string} Status summary.
 	 */
 	public function run_synchronization(): array {
-		$start_time = microtime( true );
+		$start_time    = microtime( true );
+		$this->options = get_option( 'ejames_channel_sync_options', array() );
 
 		// Stop execution if price override toggle is turned off.
 		$price_sync_enabled = $this->options['feature_price_sync'] ?? '0';
@@ -174,7 +175,7 @@ class Homey_Channel_Sync_Cron {
 
 		foreach ( $retrieved_rates as $listing_id_str => $daily_rates ) {
 			$listing_id = (int) $listing_id_str;
-			if ( empty( $daily_rates ) ) {
+			if ( empty( $daily_rates ) || ! is_array( $daily_rates ) ) {
 				continue;
 			}
 
@@ -184,66 +185,7 @@ class Homey_Channel_Sync_Cron {
 				continue;
 			}
 
-			// Store nested dynamic rates array as meta.
-			update_post_meta( $listing_id, '_homey_sync_daily_rates', $daily_rates );
-
-			// Merge daily rates into Homey theme's native custom periods array.
-			$custom_period = get_post_meta( $listing_id, 'homey_custom_period', true );
-			if ( ! is_array( $custom_period ) ) {
-				$custom_period = array();
-			}
-
-			foreach ( $daily_rates as $date_str => $rate ) {
-				try {
-					$date_obj  = new DateTime( $date_str );
-					$timestamp = $date_obj->getTimestamp();
-
-					$custom_period[ $timestamp ] = array(
-						'night_price'   => $rate,
-						'weekend_price' => $rate,
-						'guest_price'   => 0.0,
-					);
-				} catch ( Exception $e ) {
-					continue;
-				}
-			}
-
-			// Update the native Homey theme custom period meta field.
-			update_post_meta( $listing_id, 'homey_custom_period', $custom_period );
-
-			// Extract first day rate as listing's standard nightly base price override.
-			reset( $daily_rates );
-			$first_day_rate = current( $daily_rates );
-
-			if ( false !== $first_day_rate ) {
-				// Backup original base price before first override.
-				$original_price  = get_post_meta( $listing_id, 'homey_night_price', true );
-				$existing_backup = get_post_meta( $listing_id, '_homey_sync_original_night_price', true );
-
-				if ( empty( $existing_backup ) && ! empty( $original_price ) ) {
-					update_post_meta( $listing_id, '_homey_sync_original_night_price', (string) $original_price );
-				}
-
-				// Homey Theme custom field fields.
-				if ( 'per_day_date' === $booking_type ) {
-					$original_date_price  = get_post_meta( $listing_id, 'homey_day_date_price', true );
-					$existing_date_backup = get_post_meta( $listing_id, '_homey_sync_original_day_date_price', true );
-					if ( empty( $existing_date_backup ) && ! empty( $original_date_price ) ) {
-						update_post_meta( $listing_id, '_homey_sync_original_day_date_price', (string) $original_date_price );
-					}
-
-					update_post_meta( $listing_id, 'homey_day_date_price', (string) $first_day_rate );
-				} else {
-					update_post_meta( $listing_id, 'homey_night_price', (string) $first_day_rate );
-					update_post_meta( $listing_id, 'homey_nightly_price', (string) $first_day_rate ); // Keep backup.
-				}
-				// Also update a backup sync field.
-				update_post_meta( $listing_id, '_homey_sync_base_price_override', (string) $first_day_rate );
-			}
-
-			// Update timestamp marker.
-			$now_string = current_time( 'mysql' );
-			update_post_meta( $listing_id, '_homey_sync_last_synced_at', $now_string );
+			$this->sync_listing_rates( $listing_id, $daily_rates, $this->options, (string) $booking_type );
 
 			$updated_count++;
 		}
@@ -280,6 +222,212 @@ class Homey_Channel_Sync_Cron {
 				(string) $time_elapsed
 			),
 		);
+	}
+
+	/**
+	 * Persist raw PMS rates and computed adjusted direct web rates for a single listing.
+	 *
+	 * Preserves unmodified upstream PMS rates in `_homey_sync_raw_daily_rates`,
+	 * resolves the effective Web Rate Adjustment rule, applies rounding/floors/filters,
+	 * writes adjusted rates to Homey meta fields, stores `_homey_sync_applied_rate_rule`,
+	 * and logs rule resolution, tie-breaks, and clamp warnings via Homey_Sync_Logger.
+	 *
+	 * @param int                       $listing_id      Homey listing post ID.
+	 * @param array<string, float|int>  $raw_daily_rates Date => raw PMS rate map.
+	 * @param array<string, mixed>|null $options         Optional plugin options override.
+	 * @param string|null               $booking_type    Optional pre-fetched booking type meta.
+	 * @return array<string, mixed> Adjustment summary returned by Homey_Channel_Sync_Rate_Adjuster.
+	 */
+	public function sync_listing_rates(
+		int $listing_id,
+		array $raw_daily_rates,
+		?array $options = null,
+		?string $booking_type = null
+	): array {
+		if ( null === $options ) {
+			$options = get_option( 'ejames_channel_sync_options', array() );
+		}
+		if ( null === $booking_type ) {
+			$booking_type = (string) get_post_meta( $listing_id, 'homey_booking_type', true );
+		}
+
+		// Preserve raw upstream channel manager rates before any web rate adjustment.
+		update_post_meta( $listing_id, Homey_Channel_Sync_Rate_Adjuster::META_RAW_DAILY_RATES, $raw_daily_rates );
+
+		// Compute adjusted daily rates using resolved precedence rule (Per-Listing > Subarea > Area/City > Global).
+		$adjustment_result = Homey_Channel_Sync_Rate_Adjuster::adjust_daily_rates( $listing_id, $raw_daily_rates, $options );
+		$adjusted_rates    = $adjustment_result['adjusted_rates'];
+		$rule              = $adjustment_result['rule'];
+
+		// Store adjusted dynamic rates array as meta.
+		update_post_meta( $listing_id, '_homey_sync_daily_rates', $adjusted_rates );
+
+		// Merge adjusted daily rates into Homey theme's native custom periods array.
+		$custom_period = get_post_meta( $listing_id, 'homey_custom_period', true );
+		if ( ! is_array( $custom_period ) ) {
+			$custom_period = array();
+		}
+
+		foreach ( $adjusted_rates as $date_str => $rate ) {
+			try {
+				$date_obj  = new DateTime( (string) $date_str );
+				$timestamp = $date_obj->getTimestamp();
+
+				$custom_period[ $timestamp ] = array(
+					'night_price'   => $rate,
+					'weekend_price' => $rate,
+					'guest_price'   => 0.0,
+				);
+			} catch ( Exception $e ) {
+				continue;
+			}
+		}
+
+		// Update the native Homey theme custom period meta field.
+		update_post_meta( $listing_id, 'homey_custom_period', $custom_period );
+
+		// Extract first day adjusted rate as listing's standard nightly base price override.
+		reset( $adjusted_rates );
+		$first_day_rate = current( $adjusted_rates );
+
+		if ( false !== $first_day_rate ) {
+			// Backup original base price before first override.
+			$original_price  = get_post_meta( $listing_id, 'homey_night_price', true );
+			$existing_backup = get_post_meta( $listing_id, '_homey_sync_original_night_price', true );
+
+			if ( empty( $existing_backup ) && ! empty( $original_price ) ) {
+				update_post_meta( $listing_id, '_homey_sync_original_night_price', (string) $original_price );
+			}
+
+			// Homey Theme custom field fields.
+			if ( 'per_day_date' === $booking_type ) {
+				$original_date_price  = get_post_meta( $listing_id, 'homey_day_date_price', true );
+				$existing_date_backup = get_post_meta( $listing_id, '_homey_sync_original_day_date_price', true );
+				if ( empty( $existing_date_backup ) && ! empty( $original_date_price ) ) {
+					update_post_meta( $listing_id, '_homey_sync_original_day_date_price', (string) $original_date_price );
+				}
+
+				update_post_meta( $listing_id, 'homey_day_date_price', (string) $first_day_rate );
+			} else {
+				update_post_meta( $listing_id, 'homey_night_price', (string) $first_day_rate );
+				update_post_meta( $listing_id, 'homey_nightly_price', (string) $first_day_rate ); // Keep backup.
+			}
+			// Also update a backup sync field.
+			update_post_meta( $listing_id, '_homey_sync_base_price_override', (string) $first_day_rate );
+		}
+
+		// Store resolved adjustment metadata per listing for admin visibility and debugging.
+		$now_string    = current_time( 'mysql' );
+		$first_sample  = $adjustment_result['samples'][0] ?? null;
+		$applied_meta  = array(
+			'source'        => $rule['source'] ?? 'disabled',
+			'excluded_by'   => $rule['excluded_by'] ?? '',
+			'mode'          => $rule['mode'] ?? 'none',
+			'value'         => $rule['value'] ?? 0.0,
+			'rounding'      => $rule['rounding'] ?? 'nearest',
+			'min_floor'     => $rule['min_floor'] ?? '',
+			'taxonomy'      => $rule['taxonomy'] ?? '',
+			'term_id'       => $rule['term_id'] ?? 0,
+			'term_name'     => $rule['term_name'] ?? '',
+			'label'         => $rule['label'] ?? '',
+			'applied_at'    => $now_string,
+			'clamped_count' => (int) $adjustment_result['clamped_count'],
+			'sample_raw'    => is_array( $first_sample ) ? (float) $first_sample['raw'] : null,
+			'sample_adj'    => is_array( $first_sample ) ? (float) $first_sample['adjusted'] : null,
+		);
+		update_post_meta( $listing_id, Homey_Channel_Sync_Rate_Adjuster::META_APPLIED_RULE, $applied_meta );
+
+		// Log rule resolution, sample transformations, tie-breaks, and floor clamps.
+		$this->log_rate_adjustment_summary( $listing_id, $adjustment_result );
+
+		// Update timestamp marker.
+		update_post_meta( $listing_id, '_homey_sync_last_synced_at', $now_string );
+
+		return $adjustment_result;
+	}
+
+	/**
+	 * Record Web Rate Adjustment telemetry to Homey_Sync_Logger.
+	 *
+	 * @param int                  $listing_id        Homey listing post ID.
+	 * @param array<string, mixed> $adjustment_result Output from adjust_daily_rates().
+	 */
+	private function log_rate_adjustment_summary( int $listing_id, array $adjustment_result ): void {
+		if ( ! class_exists( 'Homey_Sync_Logger' ) ) {
+			return;
+		}
+
+		$rule    = $adjustment_result['rule'] ?? array();
+		$source  = (string) ( $rule['source'] ?? 'disabled' );
+		$label   = (string) ( $rule['label'] ?? $source );
+		$samples = $adjustment_result['samples'] ?? array();
+
+		$sample_parts = array();
+		foreach ( $samples as $s ) {
+			$sample_parts[] = sprintf(
+				'%s: $%0.2f -> $%0.2f',
+				(string) $s['date'],
+				(float) $s['raw'],
+				(float) $s['adjusted']
+			);
+		}
+		$sample_str = ! empty( $sample_parts ) ? implode( ', ', $sample_parts ) : 'none';
+
+		Homey_Sync_Logger::log(
+			'info',
+			sprintf(
+				'Rate Sync Listing #%d | Rule Source: %s (%s) | Samples: %s',
+				$listing_id,
+				$source,
+				$label,
+				$sample_str
+			)
+		);
+
+		// Log deterministic multi-term tie-break if multiple taxonomy terms matched.
+		$tie_break = $rule['tie_break'] ?? array();
+		if ( is_array( $tie_break ) && count( $tie_break ) > 1 ) {
+			$matched_labels = array();
+			foreach ( $tie_break as $tb ) {
+				$matched_labels[] = sprintf( '%s (ID:%d, #%d)', (string) $tb['term_name'], (int) $tb['term_id'], (int) $tb['priority_index'] + 1 );
+			}
+			Homey_Sync_Logger::log(
+				'info',
+				sprintf(
+					'Rate Adjustment Multi-Term Tie-Break Listing #%d (%s): matched [%s]; selected highest-priority rule %s (ID:%d).',
+					$listing_id,
+					(string) ( $rule['taxonomy'] ?? '' ),
+					implode( ', ', $matched_labels ),
+					(string) ( $rule['term_name'] ?? '' ),
+					(int) ( $rule['term_id'] ?? 0 )
+				)
+			);
+		}
+
+		// Log floor / non-positive clamp warnings.
+		$clamped_count = (int) ( $adjustment_result['clamped_count'] ?? 0 );
+		if ( $clamped_count > 0 ) {
+			$clamp_samples = $adjustment_result['clamped_samples'] ?? array();
+			$clamp_parts   = array();
+			foreach ( $clamp_samples as $cs ) {
+				$clamp_parts[] = sprintf(
+					'%s (raw $%0.2f -> clamped $%0.2f [%s])',
+					(string) $cs['date'],
+					(float) $cs['raw'],
+					(float) $cs['rate'],
+					(string) $cs['reason']
+				);
+			}
+			Homey_Sync_Logger::log(
+				'warning',
+				sprintf(
+					'Rate Adjustment Floor Clamp Listing #%d: %d night(s) clamped to minimum guardrail. Samples: %s',
+					$listing_id,
+					$clamped_count,
+					implode( '; ', $clamp_parts )
+				)
+			);
+		}
 	}
 
 	/**

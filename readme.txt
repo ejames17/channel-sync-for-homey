@@ -28,6 +28,7 @@ Help shape our development by voting on what we build next:
 
 === Key Features ===
 * **Beds24 V2 API Integration:** Robust connection utilizing Beds24's secure, modern REST V2 API with automatic self-healing token refresh sequences.
+* **Direct Booking Web Rate Adjustments:** Apply configurable percentage or fixed discounts/markups globally, per Homey Area/City (`listing_city`), per Subarea (`listing_area`), or per individual listing, with rounding rules (`nearest`, `floor`, `ceil`, `exact`), minimum nightly rate floors, live rate previews, and optional struck-through raw PMS anchor price display. Follows strict precedence (`Per-Listing > Subarea > Area/City > Global`), preserves raw PMS rates in `_homey_sync_raw_daily_rates` for safe rollback, exposes the `homey_channel_sync_adjusted_rate` filter hook, and surfaces a promo code stacking notice when discounts are active (note: external promo code plugins compound on top of adjusted rates, e.g., -20% web rate adjustment + 20% promo code = 36% total discount).
 * **Fuzzy Autocompletion:** Instantly matches your WordPress Homey listings with external Beds24 properties and rooms.
 * **Dynamic Header Pricing:** Shows a "From $XX" label based on your lowest/first available nightly rate on page load.
 * **Date Range Recalculation:** Instantly displays the true average nightly rate inside the booking widget header as soon as dates are selected.

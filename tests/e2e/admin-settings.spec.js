@@ -125,6 +125,19 @@ test.describe('Homey Channel Sync - WP-Admin Settings Page', () => {
 			await manualToggle.check();
 			await expect(manualToggle).toBeChecked();
 			await expect(tableWrap).toHaveClass(/manual-mode-active/);
+
+			// 5. Verify Web Rate Adjustment effective rule badge & per-listing override selector
+			const firstRateBadge = firstRow.locator('.homey-rate-badge');
+			await expect(firstRateBadge).toBeVisible();
+
+			const scopeSelect = firstRow.locator('.homey-listing-override-scope');
+			const overrideFields = firstRow.locator('.homey-listing-override-fields');
+			await expect(scopeSelect).toBeVisible();
+			await scopeSelect.selectOption('override');
+			await expect(overrideFields).toBeVisible();
+			await scopeSelect.selectOption('exclude');
+			await expect(overrideFields).not.toBeVisible();
+			await scopeSelect.selectOption('inherit');
 		}
 	});
 
@@ -150,13 +163,46 @@ test.describe('Homey Channel Sync - WP-Admin Settings Page', () => {
 			await expect(priceSyncCheckbox).toBeChecked();
 		}
 
-		// 3. Verify Cron Schedule Interval dropdown selections
+		// 3. Verify Web Rate Adjustment global controls, live preview, promo notice & area rules table
+		const rateAdjToggle = page.locator('#rate_adjustment_enabled');
+		const rateAdjMode = page.locator('#rate_adjustment_mode');
+		const rateAdjValue = page.locator('#rate_adjustment_value');
+		const rateAdjRounding = page.locator('#rate_adjustment_rounding');
+		const rateAdjFloor = page.locator('#rate_adjustment_min_floor');
+		const ratePreviewOut = page.locator('#homey-global-rate-preview-output');
+		const promoNotice = page.locator('#homey-promo-stacking-notice');
+
+		await expect(rateAdjToggle).toBeVisible();
+		await expect(rateAdjMode).toBeVisible();
+		await expect(rateAdjValue).toBeVisible();
+		await expect(rateAdjRounding).toBeVisible();
+		await expect(rateAdjFloor).toBeVisible();
+		await expect(ratePreviewOut).toBeVisible();
+
+		await rateAdjToggle.check();
+		await rateAdjMode.selectOption('percentage');
+		await rateAdjValue.fill('-20');
+		await rateAdjRounding.selectOption('nearest');
+		await rateAdjFloor.fill('');
+		await expect(ratePreviewOut).toContainText('$100.00');
+		await expect(ratePreviewOut).toContainText('$80.00');
+		await expect(promoNotice).toBeVisible();
+
+		// Verify floor clamping updates live preview
+		await rateAdjFloor.fill('90');
+		await expect(ratePreviewOut).toContainText('$90.00');
+
+		// Verify Area / Subarea rules section renders cleanly
+		await expect(page.locator('#homey-area-rate-rules-section')).toBeVisible();
+		await expect(page.locator('#homey-add-area-rule-btn')).toBeVisible();
+
+		// 4. Verify Cron Schedule Interval dropdown selections
 		const cronSelect = page.locator('#cron_schedule');
 		await expect(cronSelect).toBeVisible();
 		await cronSelect.selectOption('daily');
 		await expect(cronSelect).toHaveValue('daily');
 
-		// 4. Verify Manual Sync Trigger AJAX execution
+		// 5. Verify Manual Sync Trigger AJAX execution
 		const syncNowBtn = page.locator('#homey-sync-trigger');
 		if (await syncNowBtn.isEnabled()) {
 			await syncNowBtn.click();

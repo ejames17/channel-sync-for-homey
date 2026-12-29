@@ -34,4 +34,16 @@ add_action( 'init', function () {
 			'label'       => 'Listings',
 		] );
 	}
+	if ( ! taxonomy_exists( 'listing_city' ) ) {
+		register_taxonomy( 'listing_city', 'listing', [
+			'public' => true,
+			'label'  => 'Listing Cities',
+		] );
+	}
+	if ( ! taxonomy_exists( 'listing_area' ) ) {
+		register_taxonomy( 'listing_area', 'listing', [
+			'public' => true,
+			'label'  => 'Listing Areas',
+		] );
+	}
 } );
