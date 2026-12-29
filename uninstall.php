@@ -57,6 +57,9 @@ if ( ! empty( $listings ) ) {
 		delete_post_meta( $listing_id, '_homey_sync_cm_property_id' );
 		delete_post_meta( $listing_id, '_homey_sync_cm_room_id' );
 		delete_post_meta( $listing_id, '_homey_sync_daily_rates' );
+		delete_post_meta( $listing_id, '_homey_sync_raw_daily_rates' );
+		delete_post_meta( $listing_id, '_homey_sync_applied_rate_rule' );
+		delete_post_meta( $listing_id, '_homey_sync_rate_adjustment_override' );
 		delete_post_meta( $listing_id, '_homey_sync_base_price_override' );
 		delete_post_meta( $listing_id, '_homey_sync_last_synced_at' );
 		delete_post_meta( $listing_id, '_homey_sync_original_night_price' );
