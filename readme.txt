@@ -28,6 +28,9 @@ Help shape our development by voting on what we build next:
 
 === Key Features ===
 * **Beds24 V2 API Integration:** Robust connection utilizing Beds24's secure, modern REST V2 API with automatic self-healing token refresh sequences.
+* **Real-time Bidirectional Reservation Sync:** Pushes direct website bookings, guest details, and financial/invoice items directly to Beds24, while listening for incoming channel reservations.
+* **Event-Driven Webhook Receiver:** Exposes a secure REST endpoint (`POST /wp-json/channel-sync-homey/v1/beds24-webhook`) with idempotency protection for Beds24's dual 'new' and 'confirmed' status dispatches, preventing circular sync loops.
+* **Smart Homey iCal Replacement:** Automatically clears native scheduled iCal cron jobs and disables the front-end/admin iCal buttons and modals with an explanatory tooltip.
 * **Fuzzy Autocompletion:** Instantly matches your WordPress Homey listings with external Beds24 properties and rooms.
 * **Dynamic Header Pricing:** Shows a "From $XX" label based on your lowest/first available nightly rate on page load.
 * **Date Range Recalculation:** Instantly displays the true average nightly rate inside the booking widget header as soon as dates are selected.
@@ -38,11 +41,11 @@ Help shape our development by voting on what we build next:
 
 == External Services ==
 
-This plugin connects to Beds24, an external Property Management System (PMS) and channel manager, to retrieve pricing, availability, and configuration rules.
+This plugin connects to Beds24, an external Property Management System (PMS) and channel manager, to retrieve pricing, availability, and configuration rules, and push direct website bookings.
 
-* **What data is sent:** To authenticate and query, the plugin transmits credentials (including dynamic OAuth access/refresh tokens, API Invite Codes, or permanent long-life access tokens), Property IDs, and Room IDs. No guest, personal, or transaction data is sent.
-* **When is it sent:** Data is sent when setting up or verifying the connection in the WordPress admin panel, during manual rate synchronization triggers, and automatically via scheduled WP-Cron background operations.
-* **Why it is needed:** These connection requests are necessary to query current rates and availability dates from your Beds24 dashboard and map them directly onto local Homey listing posts.
+* **What data is sent:** To authenticate, query, and synchronize reservations, the plugin transmits credentials (including dynamic OAuth access/refresh tokens, API Invite Codes, or permanent long-life access tokens), Property IDs, Room IDs, and confirmed guest booking details (guest name, contact email, phone number, reservation dates, and invoice item breakdowns).
+* **When is it sent:** Data is sent when setting up or verifying the connection in the WordPress admin panel, during manual rate synchronization triggers, automatically via scheduled WP-Cron background operations, when direct bookings/invoices are completed on the website, and received when external channel webhooks are dispatched by Beds24.
+* **Why it is needed:** These connection requests are necessary to query current rates and availability dates from your Beds24 dashboard, map them onto local Homey listing posts, push website bookings directly to Beds24, and ingest external bookings in real-time.
 
 For more details on how Beds24 handles data and privacy, please review:
 * [Beds24 Terms of Service](https://beds24.com/en/company/eula)

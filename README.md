@@ -46,6 +46,9 @@ Help shape our development by voting on what we build next:
 ## 🚀 Key Features
 
 * **Beds24 V2 API Integration:** Robust connection utilizing Beds24's secure, modern REST V2 API with automatic self-healing token refresh sequences.
+* **Real-time Bidirectional Reservation Sync:** Pushes direct website bookings, guest details, and financial/invoice items directly to Beds24, while listening for incoming channel reservations.
+* **Event-Driven Webhook Receiver:** Exposes a secure REST endpoint (`POST /wp-json/channel-sync-homey/v1/beds24-webhook`) with idempotency protection for Beds24's dual 'new' and 'confirmed' status dispatches, preventing circular sync loops.
+* **Smart Homey iCal Replacement:** Automatically clears native scheduled iCal cron jobs and disables the front-end/admin iCal buttons and modals with an explanatory tooltip.
 * **Fuzzy Autocompletion:** Instantly matches your WordPress Homey listings with external Beds24 properties and rooms.
 * **Dynamic Header Pricing:** Shows a "From $XX" label based on your lowest/first available nightly rate on page load.
 * **Date Range Recalculation:** Instantly displays the true average nightly rate inside the booking widget header as soon as dates are selected.

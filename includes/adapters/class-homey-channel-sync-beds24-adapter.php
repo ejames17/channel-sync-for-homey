@@ -579,4 +579,95 @@ class Homey_Channel_Sync_Beds24_Adapter implements Homey_Sync_Adapter_Interface 
 
 		return $results;
 	}
+
+	/**
+	 * Push a booking (creation, update, cancellation) to Beds24 API v2.
+	 *
+	 * Sends POST /bookings with token authentication.
+	 *
+	 * @param array $booking_payload Formatted booking payload containing guest, dates, status, and financials.
+	 * @return array{success: bool, booking_id?: int, error?: string, raw_response?: array} Response result.
+	 */
+	public function push_booking( array $booking_payload ): array {
+		$options = get_option( 'ejames_channel_sync_options', array() );
+		$token   = $this->get_valid_access_token( $options );
+
+		if ( empty( $token ) ) {
+			$err = esc_html__( 'Push booking failed: Missing or expired Beds24 access token.', 'ejames-channel-sync-homey' );
+			Homey_Sync_Logger::log( 'error', $err );
+			return array(
+				'success' => false,
+				'error'   => $err,
+			);
+		}
+
+		// Beds24 POST /bookings accepts an array of booking objects: [ { ... } ]
+		$request_body = isset( $booking_payload[0] ) && is_array( $booking_payload[0] )
+			? $booking_payload
+			: array( $booking_payload );
+
+		Homey_Sync_Logger::log(
+			'info',
+			sprintf( 'Pushing booking payload to Beds24 POST /bookings: %s', wp_json_encode( $request_body ) )
+		);
+
+		$response = wp_safe_remote_post(
+			'https://api.beds24.com/v2/bookings',
+			array(
+				'headers' => array(
+					'token'        => $token,
+					'Content-Type' => 'application/json',
+					'Accept'       => 'application/json',
+				),
+				'body'    => wp_json_encode( $request_body ),
+				'timeout' => 30,
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			$err              = $response->get_error_message();
+			$this->last_error = $err;
+			Homey_Sync_Logger::log( 'error', 'Beds24 push booking network error: ' . $err );
+			return array(
+				'success' => false,
+				'error'   => $err,
+			);
+		}
+
+		$code = wp_remote_retrieve_response_code( $response );
+		$body = wp_remote_retrieve_body( $response );
+		$data = json_decode( $body, true );
+
+		Homey_Sync_Logger::log(
+			'info',
+			sprintf( 'Beds24 push booking HTTP %1$d response: %2$s', $code, $body )
+		);
+
+		if ( $code < 200 || $code >= 300 ) {
+			$this->last_error = $this->parse_api_error( $response );
+			Homey_Sync_Logger::log( 'error', sprintf( 'Beds24 push booking failed with HTTP %1$d: %2$s', $code, $this->last_error ) );
+			return array(
+				'success' => false,
+				'error'   => $this->last_error,
+			);
+		}
+
+		// Extract booking ID from response if available
+		$booking_id = 0;
+		if ( is_array( $data ) ) {
+			if ( isset( $data[0]['id'] ) ) {
+				$booking_id = (int) $data[0]['id'];
+			} elseif ( isset( $data['id'] ) ) {
+				$booking_id = (int) $data['id'];
+			} elseif ( isset( $data[0]['bookingId'] ) ) {
+				$booking_id = (int) $data[0]['bookingId'];
+			}
+		}
+
+		return array(
+			'success'      => true,
+			'booking_id'   => $booking_id,
+			'raw_response' => is_array( $data ) ? $data : array(),
+		);
+	}
 }

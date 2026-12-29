@@ -62,6 +62,13 @@ final class Homey_Channel_Sync {
 	public ?Homey_Channel_Sync_Cron $cron = null;
 
 	/**
+	 * Cached instance of the Reservations Manager class.
+	 *
+	 * @var Homey_Channel_Sync_Reservations|null
+	 */
+	public ?Homey_Channel_Sync_Reservations $reservations = null;
+
+	/**
 	 * Retrieve the single class instance.
 	 *
 	 * @return Homey_Channel_Sync Active singleton.
@@ -121,6 +128,8 @@ final class Homey_Channel_Sync {
 					$class_path = 'includes/core/class-homey-channel-sync-cron.php';
 				} elseif ( 'Homey_Sync_Logger' === $class_name ) {
 					$class_path = 'includes/core/class-homey-sync-logger.php';
+				} elseif ( 'Homey_Channel_Sync_Reservations' === $class_name ) {
+					$class_path = 'includes/core/class-homey-channel-sync-reservations.php';
 				}
 
 				if ( ! empty( $class_path ) ) {
@@ -147,7 +156,8 @@ final class Homey_Channel_Sync {
 		if ( is_admin() ) {
 			$this->admin = new Homey_Channel_Sync_Admin();
 		}
-		$this->cron = new Homey_Channel_Sync_Cron();
+		$this->cron         = new Homey_Channel_Sync_Cron();
+		$this->reservations = new Homey_Channel_Sync_Reservations();
 	}
 
 	/**

@@ -48,4 +48,12 @@ interface Homey_Sync_Adapter_Interface {
 	 * @return array Nested array of dates and daily rates keyed by local listing ID.
 	 */
 	public function get_rates( array $room_mappings ): array;
+
+	/**
+	 * Push a booking (creation, update, cancellation) to the channel manager.
+	 *
+	 * @param array $booking_payload Formatted booking payload containing guest, dates, status, and financials.
+	 * @return array Response structure containing 'success', 'booking_id', or 'error'.
+	 */
+	public function push_booking( array $booking_payload ): array;
 }

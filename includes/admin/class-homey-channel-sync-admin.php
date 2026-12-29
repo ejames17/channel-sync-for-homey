@@ -1544,15 +1544,37 @@ class Homey_Channel_Sync_Admin {
 									</fieldset>
 								</td>
 							</tr>
-							<tr class="coming-soon-card">
-								<th scope="row"><?php echo esc_html__( 'Reservation Sync', 'ejames-channel-sync-homey' ); ?> <span class="coming-soon-badge"><?php echo esc_html__( 'Soon', 'ejames-channel-sync-homey' ); ?></span></th>
+							<tr>
+								<th scope="row"><?php echo esc_html__( 'Reservation Sync', 'ejames-channel-sync-homey' ); ?></th>
 								<td>
 									<fieldset>
 										<label>
-											<input type="checkbox" name="feature_booking_ingestion" value="1" disabled />
-											<strong><?php echo esc_html__( 'Enable Real-time Bidirectional Reservation Sync (Planned)', 'ejames-channel-sync-homey' ); ?></strong>
+											<input type="checkbox" name="feature_booking_ingestion" id="feature_booking_ingestion" value="1" <?php checked( $this->options['feature_booking_ingestion'] ?? '0', '1' ); ?> />
+											<strong><?php echo esc_html__( 'Enable Real-time Bidirectional Reservation Sync (Active)', 'ejames-channel-sync-homey' ); ?></strong>
 										</label>
-										<p class="description"><?php echo esc_html__( 'Enables a powerful bidirectional synchronization between the Homey theme and Beds24. Unlike standard static iCal syncing, this engine pushes rich reservation metadata, guest profiles, and financial amounts to Beds24, while dynamically importing external reservations to update and sync active bookings in the guest dashboard.', 'ejames-channel-sync-homey' ); ?></p>
+										<p class="description"><?php echo esc_html__( 'Enables real-time bidirectional synchronization between the Homey theme and Beds24. New direct website bookings and payments are pushed immediately to Beds24, while external channel bookings are instantly delivered to Homey via webhooks.', 'ejames-channel-sync-homey' ); ?></p>
+
+										<div class="notice notice-warning inline" style="margin: 12px 0; padding: 10px 14px; background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 4px;">
+											<p style="margin:0; font-size:13px; color:#92400e;">
+												⚠️ <strong><?php echo esc_html__( 'Theme iCal Notice:', 'ejames-channel-sync-homey' ); ?></strong>
+												<?php echo esc_html__( 'Enabling this feature replaces and disables Homey theme\'s native scheduled iCal synchronization. Calendars and reservations will be managed in real-time via the Beds24 webhook below.', 'ejames-channel-sync-homey' ); ?>
+											</p>
+										</div>
+
+										<div id="beds24-webhook-info" style="margin-top: 15px; padding: 14px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px;">
+											<label for="beds24_webhook_url" style="font-weight: 600; display: block; margin-bottom: 6px; color: #1e293b;">
+												🔗 <?php echo esc_html__( 'Beds24 Booking Webhook URL:', 'ejames-channel-sync-homey' ); ?>
+											</label>
+											<div style="display: flex; gap: 8px; align-items: center; max-width: 650px;">
+												<input type="text" id="beds24_webhook_url" readonly value="<?php echo esc_url( rest_url( 'channel-sync-homey/v1/beds24-webhook' ) ); ?>" class="large-text code" style="background:#fff; cursor:text;" />
+												<button type="button" class="button button-secondary" onclick="navigator.clipboard.writeText(document.getElementById('beds24_webhook_url').value); this.innerText='<?php echo esc_js( __( 'Copied!', 'ejames-channel-sync-homey' ) ); ?>'; setTimeout(() => this.innerText='<?php echo esc_js( __( 'Copy URL', 'ejames-channel-sync-homey' ) ); ?>', 2000);">
+													<?php echo esc_html__( 'Copy URL', 'ejames-channel-sync-homey' ); ?>
+												</button>
+											</div>
+											<p class="description" style="margin-top: 8px;">
+												<?php echo esc_html__( 'Copy this endpoint and paste it in Beds24 under: Properties > Access > Booking Webhook. Select Webhook Version 2 (with JSON payload).', 'ejames-channel-sync-homey' ); ?>
+											</p>
+										</div>
 									</fieldset>
 								</td>
 							</tr>
