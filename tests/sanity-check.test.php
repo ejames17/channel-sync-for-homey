@@ -3,36 +3,36 @@
  * Sanity check test script for WordPress Channel Sync Plugin fixes.
  */
 
-define('WP_USE_THEMES', false);
-// Boot WordPress (robust against symlinks)
-$cwd = getcwd();
-$wp_load_path = null;
+if ( ! defined( 'ABSPATH' ) ) {
+	define( 'WP_USE_THEMES', false );
+	// Boot WordPress (robust against symlinks and Bedrock site/web/wp/wp-load.php layouts)
+	$cwd          = getcwd();
+	$wp_load_path = null;
 
-$dir = __DIR__;
-while ( $dir !== dirname( $dir ) ) {
-	if ( file_exists( $dir . '/wp-load.php' ) ) {
-		$wp_load_path = $dir . '/wp-load.php';
-		break;
-	}
-	$dir = dirname( $dir );
-}
-
-if ( ! $wp_load_path && $cwd ) {
-	$dir = $cwd;
-	while ( $dir !== dirname( $dir ) ) {
-		if ( file_exists( $dir . '/wp-load.php' ) ) {
-			$wp_load_path = $dir . '/wp-load.php';
-			break;
+	$find_wp_load = static function ( string $start_dir ): ?string {
+		$dir = $start_dir;
+		while ( $dir !== dirname( $dir ) ) {
+			if ( file_exists( $dir . '/wp-load.php' ) ) {
+				return $dir . '/wp-load.php';
+			}
+			if ( file_exists( $dir . '/wp/wp-load.php' ) ) {
+				return $dir . '/wp/wp-load.php';
+			}
+			$dir = dirname( $dir );
 		}
-		$dir = dirname( $dir );
+		return null;
+	};
+
+	$wp_load_path = $find_wp_load( __DIR__ );
+	if ( ! $wp_load_path && $cwd ) {
+		$wp_load_path = $find_wp_load( $cwd );
 	}
-}
+	if ( ! $wp_load_path ) {
+		$wp_load_path = __DIR__ . '/../../../../wp-load.php';
+	}
 
-if ( ! $wp_load_path ) {
-	$wp_load_path = __DIR__ . '/../../../../wp-load.php';
+	require_once $wp_load_path;
 }
-
-require_once $wp_load_path;
 
 echo "=== Running Channel Sync Plugin Sanity Checks ===\n";
 

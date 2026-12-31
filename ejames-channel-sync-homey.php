@@ -62,6 +62,13 @@ final class Homey_Channel_Sync {
 	public ?Homey_Channel_Sync_Cron $cron = null;
 
 	/**
+	 * Cached instance of the Reservations Manager class.
+	 *
+	 * @var Homey_Channel_Sync_Reservations|null
+	 */
+	public ?Homey_Channel_Sync_Reservations $reservations = null;
+
+	/**
 	 * Retrieve the single class instance.
 	 *
 	 * @return Homey_Channel_Sync Active singleton.
@@ -123,6 +130,8 @@ final class Homey_Channel_Sync {
 					$class_path = 'includes/core/class-homey-sync-logger.php';
 				} elseif ( 'Homey_Channel_Sync_Rate_Adjuster' === $class_name ) {
 					$class_path = 'includes/core/class-homey-channel-sync-rate-adjuster.php';
+				} elseif ( 'Homey_Channel_Sync_Reservations' === $class_name ) {
+					$class_path = 'includes/core/class-homey-channel-sync-reservations.php';
 				}
 
 				if ( ! empty( $class_path ) ) {
@@ -149,7 +158,8 @@ final class Homey_Channel_Sync {
 		if ( is_admin() ) {
 			$this->admin = new Homey_Channel_Sync_Admin();
 		}
-		$this->cron = new Homey_Channel_Sync_Cron();
+		$this->cron         = new Homey_Channel_Sync_Cron();
+		$this->reservations = new Homey_Channel_Sync_Reservations();
 	}
 
 	/**
@@ -177,6 +187,8 @@ final class Homey_Channel_Sync {
 					'beds24_refresh_token'           => '',
 					'feature_price_sync'             => '0',
 					'feature_booking_ingestion'      => '0',
+					'push_pending_requests'          => '0',
+					'webhook_secret'                 => wp_generate_password( 32, false, false ),
 					'cron_schedule'                  => 'twicedaily',
 					'enable_debug_log'               => '0',
 				),
@@ -197,10 +209,20 @@ final class Homey_Channel_Sync {
 	/**
 	 * Execution on plugin deactivation.
 	 *
-	 * Cleans up backgrounds tasks.
+	 * Cleans up background tasks and automatically restores legacy Homey native iCal cron
+	 * plus any backed-up disabled Homey iCal import slots in Beds24.
 	 */
 	public function deactivate(): void {
 		wp_clear_scheduled_hook( 'ejames_channel_sync_cron_hook' );
+
+		$options            = get_option( 'ejames_channel_sync_options', array() );
+		$booking_sync_on    = is_array( $options ) && '1' === (string) ( $options['feature_booking_ingestion'] ?? '0' );
+		$beds24_ical_backup = Homey_Channel_Sync_Reservations::get_beds24_ical_backup();
+
+		if ( $booking_sync_on || ! empty( $beds24_ical_backup['slots'] ) ) {
+			$reservations = $this->reservations ?? new Homey_Channel_Sync_Reservations();
+			$reservations->restore_all_legacy_ical_settings();
+		}
 	}
 
 	/**
