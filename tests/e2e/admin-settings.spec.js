@@ -163,6 +163,27 @@ test.describe('Homey Channel Sync - WP-Admin Settings Page', () => {
 			await expect(priceSyncCheckbox).toBeChecked();
 		}
 
+		// 2b. Verify Real-time Bidirectional Reservation Sync controls & authenticated webhook URL
+		const bookingSyncCheckbox = page.locator('#feature_booking_ingestion');
+		await expect(bookingSyncCheckbox).toBeVisible();
+		await expect(bookingSyncCheckbox).toBeEnabled();
+
+		const pendingRequestsCheckbox = page.locator('#push_pending_requests');
+		await expect(pendingRequestsCheckbox).toBeVisible();
+
+		const webhookUrlInput = page.locator('#beds24_webhook_url');
+		await expect(webhookUrlInput).toBeVisible();
+		await expect(webhookUrlInput).toHaveValue(/\/wp-json\/channel-sync-homey\/v1\/beds24-webhook\?secret=/);
+
+		await expect(page.locator('#homey-sync-pull-bookings-btn')).toBeVisible();
+		await expect(page.locator('#homey-sync-retry-pushes-btn')).toBeVisible();
+
+		// 2c. Verify Beds24 Legacy Homey iCal Import Manager (Scan, Disable & Restore)
+		await expect(page.locator('#beds24-legacy-ical-manager')).toBeVisible();
+		await expect(page.locator('#homey-sync-scan-beds24-ical-btn')).toBeVisible();
+		await expect(page.locator('#homey-sync-disable-beds24-ical-btn')).toBeVisible();
+		await expect(page.locator('#homey-sync-restore-beds24-ical-btn')).toBeVisible();
+
 		// 3. Verify Web Rate Adjustment global controls, live preview, promo notice & area rules table
 		const rateAdjToggle = page.locator('#rate_adjustment_enabled');
 		const rateAdjMode = page.locator('#rate_adjustment_mode');

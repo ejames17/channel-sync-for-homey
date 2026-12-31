@@ -65,6 +65,8 @@ class Homey_Channel_Sync_Admin {
 				'beds24_refresh_token'           => '',
 				'feature_price_sync'             => '0',
 				'feature_booking_ingestion'      => '0',
+				'push_pending_requests'          => '0',
+				'webhook_secret'                 => '',
 				'cron_schedule'                  => 'twicedaily',
 				'enable_debug_log'               => '0',
 			),
@@ -92,10 +94,12 @@ class Homey_Channel_Sync_Admin {
 		$sanitized['beds24_access_token']            = sanitize_text_field( $input['beds24_access_token'] ?? $defaults['beds24_access_token'] );
 		$sanitized['beds24_access_token_expires_at'] = (int) ( $input['beds24_access_token_expires_at'] ?? $defaults['beds24_access_token_expires_at'] );
 		$sanitized['beds24_refresh_token']           = sanitize_text_field( $input['beds24_refresh_token'] ?? $defaults['beds24_refresh_token'] );
-		$sanitized['feature_price_sync']             = isset( $input['feature_price_sync'] ) && '1' === $input['feature_price_sync'] ? '1' : '0';
-		$sanitized['feature_booking_ingestion']      = isset( $input['feature_booking_ingestion'] ) && '1' === $input['feature_booking_ingestion'] ? '1' : '0';
+		$sanitized['feature_price_sync']             = isset( $input['feature_price_sync'] ) && '1' === (string) $input['feature_price_sync'] ? '1' : '0';
+		$sanitized['feature_booking_ingestion']      = isset( $input['feature_booking_ingestion'] ) && '1' === (string) $input['feature_booking_ingestion'] ? '1' : '0';
+		$sanitized['push_pending_requests']          = isset( $input['push_pending_requests'] ) && '1' === (string) $input['push_pending_requests'] ? '1' : '0';
+		$sanitized['webhook_secret']                 = sanitize_text_field( (string) ( $input['webhook_secret'] ?? $defaults['webhook_secret'] ) );
 		$sanitized['cron_schedule']                  = sanitize_text_field( $input['cron_schedule'] ?? $defaults['cron_schedule'] );
-		$sanitized['enable_debug_log']               = isset( $input['enable_debug_log'] ) && '1' === $input['enable_debug_log'] ? '1' : '0';
+		$sanitized['enable_debug_log']               = isset( $input['enable_debug_log'] ) && '1' === (string) $input['enable_debug_log'] ? '1' : '0';
 
 		$rate_sanitized = Homey_Channel_Sync_Rate_Adjuster::sanitize_options( $input );
 
@@ -1047,6 +1051,266 @@ class Homey_Channel_Sync_Admin {
 
 				// Initialize previews on load
 				updateGlobalRatePreview();
+
+				// ==========================================
+				// BIDIRECTIONAL RESERVATION SYNC HANDLERS
+				// ==========================================
+				$('#homey-sync-pull-bookings-btn').on('click', function(e) {
+					e.preventDefault();
+					var button = $(this);
+					var statusBox = $('#homey-reservations-sync-status');
+					var spinner = $('#homey-reservations-sync-spinner');
+
+					button.prop('disabled', true);
+					spinner.show();
+					statusBox.hide().removeClass('homey-sync-status-success homey-sync-status-error homey-sync-status-info');
+					statusBox.addClass('homey-sync-status-info').html('Pulling upcoming bookings from Beds24 API v2...').fadeIn();
+
+					$.post(ajaxurl, {
+						action: 'ejames_channel_sync_pull_bookings',
+						security: '" . wp_create_nonce( 'ejames_channel_sync_reservations_nonce' ) . "'
+					}, function(response) {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info');
+						if (response.success) {
+							statusBox.addClass('homey-sync-status-success').html(response.data.message).fadeIn();
+						} else {
+							statusBox.addClass('homey-sync-status-error').html('Error: ' + (response.data && response.data.message ? response.data.message : 'Failed to pull bookings.')).fadeIn();
+						}
+					}).fail(function() {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info').addClass('homey-sync-status-error').html('An unexpected server error occurred while pulling Beds24 bookings.').fadeIn();
+					});
+				});
+
+				$('#homey-sync-retry-pushes-btn').on('click', function(e) {
+					e.preventDefault();
+					var button = $(this);
+					var statusBox = $('#homey-reservations-sync-status');
+					var spinner = $('#homey-reservations-sync-spinner');
+
+					button.prop('disabled', true);
+					spinner.show();
+					statusBox.hide().removeClass('homey-sync-status-success homey-sync-status-error homey-sync-status-info');
+
+					$.post(ajaxurl, {
+						action: 'ejames_channel_sync_retry_failed_pushes',
+						security: '" . wp_create_nonce( 'ejames_channel_sync_reservations_nonce' ) . "'
+					}, function(response) {
+						spinner.hide();
+						button.prop('disabled', false);
+						if (response.success) {
+							statusBox.addClass('homey-sync-status-success').html(response.data.message).fadeIn();
+						} else {
+							statusBox.addClass('homey-sync-status-error').html('Error: ' + (response.data && response.data.message ? response.data.message : 'Failed retrying pushes.')).fadeIn();
+						}
+					}).fail(function() {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.addClass('homey-sync-status-error').html('An unexpected server error occurred while retrying failed pushes.').fadeIn();
+					});
+				});
+
+				$('#homey-sync-regen-secret-btn').on('click', function(e) {
+					e.preventDefault();
+					if (!confirm('Regenerating the webhook secret will immediately invalidate the old Webhook URL. Remember to paste the new URL into Beds24. Continue?')) {
+						return;
+					}
+					var button = $(this);
+					var statusBox = $('#homey-reservations-sync-status');
+					button.prop('disabled', true);
+
+					$.post(ajaxurl, {
+						action: 'ejames_channel_sync_regenerate_webhook_secret',
+						security: '" . wp_create_nonce( 'ejames_channel_sync_reservations_nonce' ) . "'
+					}, function(response) {
+						button.prop('disabled', false);
+						if (response.success) {
+							$('#beds24_webhook_url').val(response.data.webhook_url);
+							statusBox.removeClass('homey-sync-status-error').addClass('homey-sync-status-success').html(response.data.message).fadeIn();
+						} else {
+							statusBox.removeClass('homey-sync-status-success').addClass('homey-sync-status-error').html('Error: ' + (response.data && response.data.message ? response.data.message : 'Could not regenerate secret.')).fadeIn();
+						}
+					}).fail(function() {
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-success').addClass('homey-sync-status-error').html('Server error regenerating webhook secret.').fadeIn();
+					});
+				});
+
+				// ==========================================
+				// BEDS24 LEGACY HOMEY iCAL IMPORT MANAGER
+				// ==========================================
+				function formatUtcToLocal(utcStr) {
+					if (!utcStr) return '';
+					var iso = String(utcStr).trim().replace(' UTC', 'Z').replace(' ', 'T');
+					if (!/[Zz]|[+-]\d{2}:?\d{2}$/.test(iso)) iso += 'Z';
+					var dt = new Date(iso);
+					if (isNaN(dt.getTime())) return utcStr;
+					try {
+						return dt.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+					} catch (e) {
+						return utcStr;
+					}
+				}
+
+				function updateIcalBackupBadge(count, updatedAt) {
+					var restoreBtn = $('#homey-sync-restore-beds24-ical-btn');
+					var badge = $('#homey-beds24-ical-backup-meta');
+					count = parseInt(count || 0, 10);
+					if (count > 0) {
+						restoreBtn.prop('disabled', false);
+						var text = 'Backup saved: ' + count + ' Homey iCal slot(s)';
+						if (updatedAt) {
+							text += ' (' + formatUtcToLocal(updatedAt) + ')';
+						}
+						badge.text(text).show();
+					} else {
+						restoreBtn.prop('disabled', true);
+						badge.text('No disabled Homey iCal backup currently stored.').show();
+					}
+				}
+
+				// Convert initial server-rendered UTC timestamps in Admin Tab 3 to browser local time
+				$('.homey-cs-admin-local-dt[data-utc]').each(function() {
+					var \$el = $(this);
+					var localStr = formatUtcToLocal(\$el.attr('data-utc'));
+					if (localStr) {
+						\$el.text(localStr);
+					}
+				});
+
+				function renderIcalScanResults(data) {
+					var wrap = $('#homey-beds24-ical-scan-results');
+					var activeSlots = data.homey_active_slots || [];
+					var disabledSlots = data.homey_disabled_slots || [];
+					var allSlots = activeSlots.concat(disabledSlots);
+
+					if (allSlots.length === 0) {
+						wrap.html('<p class=\"description\" style=\"margin:8px 0 0 0;\">No Homey iCal URLs were detected on mapped Beds24 rooms.</p>').show();
+						return;
+					}
+
+					var html = '<table class=\"widefat striped\" style=\"margin-top:10px; font-size:12px;\">';
+					html += '<thead><tr><th>Listing</th><th>Prop / Room</th><th>Slot</th><th>Current Mode</th><th>Feed URL</th></tr></thead><tbody>';
+					$.each(allSlots, function(i, s) {
+						var isDisabled = String(s.import || '').toLowerCase() === 'disable';
+						var modeColor = isDisabled ? '#64748b' : '#b45309';
+						var modeText = isDisabled ? 'Disabled' : ('Active (' + $('<div>').text(s.import).html() + ')');
+						html += '<tr>' +
+							'<td>' + $('<div>').text(s.listing_title + ' (#' + s.listing_id + ')').html() + '</td>' +
+							'<td><code>' + $('<div>').text(s.property_id + ' / ' + s.room_id).html() + '</code></td>' +
+							'<td>Slot ' + parseInt(s.slot, 10) + '</td>' +
+							'<td style=\"font-weight:600; color:' + modeColor + ';\">' + modeText + '</td>' +
+							'<td style=\"word-break:break-all; max-width:260px;\"><code>' + $('<div>').text(s.iCalUri).html() + '</code></td>' +
+						'</tr>';
+					});
+					html += '</tbody></table>';
+					wrap.html(html).show();
+				}
+
+				$('#homey-sync-scan-beds24-ical-btn').on('click', function(e) {
+					e.preventDefault();
+					var button = $(this);
+					var statusBox = $('#homey-beds24-ical-status');
+					var spinner = $('#homey-beds24-ical-spinner');
+
+					button.prop('disabled', true);
+					spinner.show();
+					statusBox.hide().removeClass('homey-sync-status-success homey-sync-status-error homey-sync-status-info');
+					statusBox.addClass('homey-sync-status-info').text('Scanning Beds24 iCal Import settings across mapped properties...').fadeIn();
+
+					$.post(ajaxurl, {
+						action: 'ejames_channel_sync_scan_beds24_ical',
+						security: '" . wp_create_nonce( 'ejames_channel_sync_reservations_nonce' ) . "'
+					}, function(response) {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info');
+						if (response.success) {
+							statusBox.addClass('homey-sync-status-success').text(response.data.message).fadeIn();
+							renderIcalScanResults(response.data);
+							updateIcalBackupBadge(response.data.backup_count, response.data.backup_updated_at);
+						} else {
+							statusBox.addClass('homey-sync-status-error').text('Error: ' + (response.data && response.data.message ? response.data.message : 'Scan failed.')).fadeIn();
+						}
+					}).fail(function() {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info').addClass('homey-sync-status-error').text('Server error while scanning Beds24 iCal settings.').fadeIn();
+					});
+				});
+
+				$('#homey-sync-disable-beds24-ical-btn').on('click', function(e) {
+					e.preventDefault();
+					if (!confirm('This will back up and disable all active Homey iCal import slots inside Beds24 for mapped rooms (third-party feeds like Whimstay/OTAs remain untouched). Continue?')) {
+						return;
+					}
+					var button = $(this);
+					var statusBox = $('#homey-beds24-ical-status');
+					var spinner = $('#homey-beds24-ical-spinner');
+
+					button.prop('disabled', true);
+					spinner.show();
+					statusBox.hide().removeClass('homey-sync-status-success homey-sync-status-error homey-sync-status-info');
+					statusBox.addClass('homey-sync-status-info').text('Backing up and disabling legacy Homey iCal imports in Beds24...').fadeIn();
+
+					$.post(ajaxurl, {
+						action: 'ejames_channel_sync_disable_beds24_ical',
+						security: '" . wp_create_nonce( 'ejames_channel_sync_reservations_nonce' ) . "'
+					}, function(response) {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info');
+						if (response.success) {
+							statusBox.addClass('homey-sync-status-success').text(response.data.message).fadeIn();
+							updateIcalBackupBadge(response.data.backup_count, response.data.backup_updated_at);
+							$('#homey-beds24-ical-scan-results').hide();
+						} else {
+							statusBox.addClass('homey-sync-status-error').text('Error: ' + (response.data && response.data.message ? response.data.message : 'Disable failed.')).fadeIn();
+						}
+					}).fail(function() {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info').addClass('homey-sync-status-error').text('Server error while disabling Beds24 Homey iCal imports.').fadeIn();
+					});
+				});
+
+				$('#homey-sync-restore-beds24-ical-btn').on('click', function(e) {
+					e.preventDefault();
+					if (!confirm('Restore all previously disabled Homey iCal import slots in Beds24 back to their original settings?')) {
+						return;
+					}
+					var button = $(this);
+					var statusBox = $('#homey-beds24-ical-status');
+					var spinner = $('#homey-beds24-ical-spinner');
+
+					button.prop('disabled', true);
+					spinner.show();
+					statusBox.hide().removeClass('homey-sync-status-success homey-sync-status-error homey-sync-status-info');
+					statusBox.addClass('homey-sync-status-info').text('Restoring backed-up Homey iCal imports in Beds24...').fadeIn();
+
+					$.post(ajaxurl, {
+						action: 'ejames_channel_sync_restore_beds24_ical',
+						security: '" . wp_create_nonce( 'ejames_channel_sync_reservations_nonce' ) . "'
+					}, function(response) {
+						spinner.hide();
+						statusBox.removeClass('homey-sync-status-info');
+						if (response.success) {
+							statusBox.addClass('homey-sync-status-success').text(response.data.message).fadeIn();
+							updateIcalBackupBadge(response.data.backup_count, response.data.backup_updated_at);
+							$('#homey-beds24-ical-scan-results').hide();
+						} else {
+							button.prop('disabled', false);
+							statusBox.addClass('homey-sync-status-error').text('Error: ' + (response.data && response.data.message ? response.data.message : 'Restore failed.')).fadeIn();
+						}
+					}).fail(function() {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info').addClass('homey-sync-status-error').text('Server error while restoring Beds24 Homey iCal imports.').fadeIn();
+					});
+				});
 			});
 		";
 		wp_register_script( 'homey-sync-admin-js', false, array( 'jquery' ), false, true );
@@ -1183,10 +1447,18 @@ class Homey_Channel_Sync_Admin {
 		}
 
 		if ( $current_tab === 'settings' ) {
-			$was_rate_adj_enabled = '1' === (string) ( $this->options['rate_adjustment_enabled'] ?? '0' );
+			$was_price_sync_enabled   = '1' === (string) ( $this->options['feature_price_sync'] ?? '0' );
+			$was_booking_sync_enabled = '1' === (string) ( $this->options['feature_booking_ingestion'] ?? '0' );
+			$was_rate_adj_enabled     = '1' === (string) ( $this->options['rate_adjustment_enabled'] ?? '0' );
 
 			$this->options['feature_price_sync']        = isset( $_POST['feature_price_sync'] ) ? '1' : '0';
 			$this->options['feature_booking_ingestion'] = isset( $_POST['feature_booking_ingestion'] ) ? '1' : '0';
+			$this->options['push_pending_requests']     = isset( $_POST['push_pending_requests'] ) ? '1' : '0';
+
+			// Ensure a cryptographic webhook secret exists whenever reservation sync is enabled.
+			if ( '1' === $this->options['feature_booking_ingestion'] && empty( $this->options['webhook_secret'] ) ) {
+				$this->options['webhook_secret'] = wp_generate_password( 32, false, false );
+			}
 
 			// Direct Booking Web Rate Adjustment settings.
 			$this->options['rate_adjustment_enabled']            = isset( $_POST['rate_adjustment_enabled'] ) ? '1' : '0';
@@ -1213,8 +1485,34 @@ class Homey_Channel_Sync_Admin {
 				wp_schedule_event( time() + 60, $new_schedule, 'ejames_channel_sync_cron_hook' );
 			}
 
-			// If dynamic price sync is disabled, cleanly roll back listings to static defaults
-			if ( '0' === $this->options['feature_price_sync'] ) {
+			// Immediately clear Homey native iCal cron if bidirectional reservation sync is enabled,
+			// OR restore legacy Homey iCal cron & backed-up Beds24 Homey iCal imports when toggled OFF.
+			if ( '1' === $this->options['feature_booking_ingestion'] && wp_next_scheduled( 'homey_ical_sync' ) ) {
+				wp_clear_scheduled_hook( 'homey_ical_sync' );
+				Homey_Sync_Logger::log( 'info', 'Cleared Homey theme native homey_ical_sync cron schedule on settings save.' );
+			} elseif ( $was_booking_sync_enabled && '0' === $this->options['feature_booking_ingestion'] ) {
+				$res_mgr      = new Homey_Channel_Sync_Reservations();
+				$restore_info = $res_mgr->restore_all_legacy_ical_settings();
+
+				$notice_parts = array();
+				if ( ! empty( $restore_info['cron_restored'] ) ) {
+					$notice_parts[] = esc_html__( 'Homey native iCal sync cron has been re-scheduled.', 'ejames-channel-sync-homey' );
+				}
+				if ( ! empty( $restore_info['beds24_had_backup'] ) ) {
+					$notice_parts[] = $restore_info['beds24_message'];
+				}
+				if ( ! empty( $notice_parts ) ) {
+					add_settings_error(
+						'ejames_channel_sync_messages',
+						'ejames_ical_restored_notice',
+						implode( ' ', $notice_parts ),
+						! empty( $restore_info['beds24_success'] ) ? 'info' : 'error'
+					);
+				}
+			}
+
+			// Only roll back dynamic pricing fields when Dynamic Price Sync transitions from ON -> OFF.
+			if ( $was_price_sync_enabled && '0' === $this->options['feature_price_sync'] ) {
 				$this->revert_to_default_pricing();
 			}
 
@@ -1245,7 +1543,7 @@ class Homey_Channel_Sync_Admin {
 		$listings = get_posts(
 			array(
 				'post_type'      => 'listing',
-				'posts_per_page' => 100,
+				'posts_per_page' => -1,
 				'post_status'    => 'any',
 			)
 		);
@@ -1281,9 +1579,8 @@ class Homey_Channel_Sync_Admin {
 				update_post_meta( $listing_id, 'homey_day_date_price', $original_day_date_price );
 			}
 
-			// Delete all synced custom metadata keys cleanly
-			delete_post_meta( $listing_id, '_homey_sync_cm_property_id' );
-			delete_post_meta( $listing_id, '_homey_sync_cm_room_id' );
+			// Delete synced pricing metadata while strictly preserving Property/Room ID mappings
+			// (`_homey_sync_cm_property_id`, `_homey_sync_cm_room_id`) shared with Reservation Sync and companion plugins.
 			delete_post_meta( $listing_id, '_homey_sync_daily_rates' );
 			delete_post_meta( $listing_id, '_homey_sync_raw_daily_rates' );
 			delete_post_meta( $listing_id, '_homey_sync_applied_rate_rule' );
@@ -1445,7 +1742,22 @@ class Homey_Channel_Sync_Admin {
 		);
 
 		if ( $success ) {
-			wp_send_json_success( array( 'message' => esc_html__( 'Connection successfully verified with Beds24 properties!', 'ejames-channel-sync-homey' ) ) );
+			$msg     = esc_html__( 'Connection successfully verified with Beds24 properties!', 'ejames-channel-sync-homey' );
+			$details = $adapter->get_token_details( $this->options );
+			if ( ! empty( $details['valid'] ) && ! empty( $details['scopes'] ) ) {
+				$scopes = $details['scopes'];
+				$msg   .= ' ' . sprintf(
+					/* translators: %s: comma-separated scopes */
+					esc_html__( 'Token scopes: %s.', 'ejames-channel-sync-homey' ),
+					esc_html( implode( ', ', $scopes ) )
+				);
+
+				$has_booking_write = in_array( 'all:bookings', $scopes, true ) || in_array( 'write:bookings', $scopes, true );
+				if ( ! $has_booking_write ) {
+					$msg .= ' ' . esc_html__( 'Note: Missing write:bookings/all:bookings scope required for outbound reservation push.', 'ejames-channel-sync-homey' );
+				}
+			}
+			wp_send_json_success( array( 'message' => $msg ) );
 		} else {
 			wp_send_json_error( array( 'message' => sprintf( esc_html__( 'Failed to connect: %s', 'ejames-channel-sync-homey' ), $adapter->get_last_error() ) ) );
 		}
@@ -1982,15 +2294,125 @@ class Homey_Channel_Sync_Admin {
 									</fieldset>
 								</td>
 							</tr>
-							<tr class="coming-soon-card">
-								<th scope="row"><?php echo esc_html__( 'Reservation Sync', 'ejames-channel-sync-homey' ); ?> <span class="coming-soon-badge"><?php echo esc_html__( 'Soon', 'ejames-channel-sync-homey' ); ?></span></th>
+							<tr>
+								<th scope="row"><?php echo esc_html__( 'Reservation Sync', 'ejames-channel-sync-homey' ); ?></th>
 								<td>
+									<?php
+									$booking_sync_active = '1' === (string) ( $this->options['feature_booking_ingestion'] ?? '0' );
+									$webhook_url         = Homey_Channel_Sync_Reservations::get_webhook_url();
+									$failed_pushes_count = count(
+										get_posts(
+											array(
+												'post_type'      => 'homey_reservation',
+												'post_status'    => 'any',
+												'posts_per_page' => 25,
+												'fields'         => 'ids',
+												'meta_query'     => array(
+													array(
+														'key'     => '_beds24_sync_status',
+														'value'   => 'failed',
+														'compare' => '=',
+													),
+												),
+											)
+										)
+									);
+									?>
 									<fieldset>
 										<label>
-											<input type="checkbox" name="feature_booking_ingestion" value="1" disabled />
-											<strong><?php echo esc_html__( 'Enable Real-time Bidirectional Reservation Sync (Planned)', 'ejames-channel-sync-homey' ); ?></strong>
+											<input type="checkbox" name="feature_booking_ingestion" id="feature_booking_ingestion" value="1" <?php checked( $booking_sync_active, true ); ?> />
+											<strong><?php echo esc_html__( 'Enable Real-time Bidirectional Reservation Sync (Active)', 'ejames-channel-sync-homey' ); ?></strong>
 										</label>
-										<p class="description"><?php echo esc_html__( 'Enables a powerful bidirectional synchronization between the Homey theme and Beds24. Unlike standard static iCal syncing, this engine pushes rich reservation metadata, guest profiles, and financial amounts to Beds24, while dynamically importing external reservations to update and sync active bookings in the guest dashboard.', 'ejames-channel-sync-homey' ); ?></p>
+										<p class="description"><?php echo esc_html__( 'Pushes confirmed direct website bookings (guest details, dates, itemized daily rates, fees, discounts, and payments) immediately to Beds24 API v2, while ingesting external channel reservations and cancellations in real time via Beds24 Booking Webhooks.', 'ejames-channel-sync-homey' ); ?></p>
+
+										<label style="display:block; margin-top:10px;">
+											<input type="checkbox" name="push_pending_requests" id="push_pending_requests" value="1" <?php checked( $this->options['push_pending_requests'] ?? '0', '1' ); ?> />
+											<?php echo esc_html__( 'Also push pending ("Under Review") booking requests to Beds24 as "request" status', 'ejames-channel-sync-homey' ); ?>
+										</label>
+										<p class="description"><?php echo esc_html__( 'Leave unchecked to only push confirmed ("Booked") reservations. Enable if you want unapproved applications to immediately hold inventory across OTAs in Beds24 while awaiting host review. Note: Beds24 blocks inventory for "request" bookings and lists them under Bookings > List, but hides "request" bars on the Beds24 Calendar grid until confirmed (or until "Show Request Bookings" is enabled in Beds24 Calendar view settings).', 'ejames-channel-sync-homey' ); ?></p>
+
+										<div class="notice notice-warning inline" style="margin: 12px 0; padding: 10px 14px; background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 4px;">
+											<p style="margin:0; font-size:13px; color:#92400e;">
+												⚠️ <strong><?php echo esc_html__( 'Theme iCal Notice:', 'ejames-channel-sync-homey' ); ?></strong>
+												<?php echo esc_html__( 'Enabling this feature replaces and disables Homey theme\'s native scheduled iCal synchronization and manual iCal UI triggers. Existing historical reservations and past iCal dates are preserved (forward-looking sync only).', 'ejames-channel-sync-homey' ); ?>
+											</p>
+										</div>
+
+										<div id="beds24-webhook-info" style="margin-top: 15px; padding: 14px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px;">
+											<label for="beds24_webhook_url" style="font-weight: 600; display: block; margin-bottom: 6px; color: #1e293b;">
+												🔗 <?php echo esc_html__( 'Beds24 Booking Webhook URL (Authenticated):', 'ejames-channel-sync-homey' ); ?>
+											</label>
+											<div style="display: flex; gap: 8px; align-items: center; max-width: 720px; flex-wrap: wrap;">
+												<input type="text" id="beds24_webhook_url" readonly value="<?php echo esc_url( $webhook_url ); ?>" class="large-text code" style="background:#fff; cursor:text; flex:1; min-width:280px;" />
+												<button type="button" class="button button-secondary" onclick="navigator.clipboard.writeText(document.getElementById('beds24_webhook_url').value); this.innerText='<?php echo esc_js( __( 'Copied!', 'ejames-channel-sync-homey' ) ); ?>'; setTimeout(() => this.innerText='<?php echo esc_js( __( 'Copy URL', 'ejames-channel-sync-homey' ) ); ?>', 2000);">
+													<?php echo esc_html__( 'Copy URL', 'ejames-channel-sync-homey' ); ?>
+												</button>
+												<button type="button" id="homey-sync-regen-secret-btn" class="button button-secondary">
+													🔑 <?php echo esc_html__( 'Regenerate Secret', 'ejames-channel-sync-homey' ); ?>
+												</button>
+											</div>
+											<p class="description" style="margin-top: 8px;">
+												<?php echo esc_html__( 'Paste this URL in Beds24 under: Settings > Properties > Access > Booking Webhook. Select Webhook Version 2 (with JSON payload & personal data). Alternatively, pass the secret in a Custom Header named X-Channel-Sync-Secret.', 'ejames-channel-sync-homey' ); ?>
+											</p>
+
+											<div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid #e2e8f0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+												<button type="button" id="homey-sync-pull-bookings-btn" class="button button-secondary" <?php echo ( $beds24_connected && $booking_sync_active ) ? '' : 'disabled'; ?>>
+													⬇️ <?php echo esc_html__( 'Pull Upcoming Bookings from Beds24 Now', 'ejames-channel-sync-homey' ); ?>
+												</button>
+												<button type="button" id="homey-sync-retry-pushes-btn" class="button button-secondary" <?php echo ( $beds24_connected && $booking_sync_active ) ? '' : 'disabled'; ?>>
+													🔁 <?php echo esc_html__( 'Retry Failed Website Pushes', 'ejames-channel-sync-homey' ); ?><?php echo $failed_pushes_count > 0 ? ' (' . esc_html( (string) $failed_pushes_count ) . ')' : ''; ?>
+												</button>
+												<span id="homey-reservations-sync-spinner" class="spinner" style="float:none; margin:0; display:none;"></span>
+											</div>
+											<p class="description" style="margin-top: 6px;">
+												<?php echo esc_html__( 'Use "Pull Upcoming Bookings" once after enabling bidirectional sync to backfill existing future Beds24 bookings into Homey, or anytime to reconcile missed webhooks.', 'ejames-channel-sync-homey' ); ?>
+											</p>
+											<div id="homey-reservations-sync-status" class="homey-sync-status-box" style="display:none; margin-top: 10px; margin-bottom: 0;"></div>
+
+											<?php
+											$ical_backup       = Homey_Channel_Sync_Reservations::get_beds24_ical_backup();
+											$ical_backup_count = count( $ical_backup['slots'] );
+											$ical_backup_time  = (string) $ical_backup['updated_at'];
+											?>
+											<div id="beds24-legacy-ical-manager" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid #cbd5e1;">
+												<strong style="display:block; margin-bottom:6px; color:#1e293b;">
+													🧹 <?php echo esc_html__( 'Beds24 Legacy Homey iCal Import Manager (Disable & 1-Click Restore):', 'ejames-channel-sync-homey' ); ?>
+												</strong>
+												<p class="description" style="margin-top:0; margin-bottom:10px;">
+													<?php echo esc_html__( 'Safely disable old Homey iCal import feeds configured inside Beds24 (Channels > iCal Import) so Beds24 does not duplicate real-time API pushes. Only slots matching your Homey site are modified — third-party feeds (e.g. Whimstay, Airbnb, VRBO) are strictly preserved, and an exact backup snapshot is stored for 1-click restoration. Disabling Bidirectional Reservation Sync or deactivating this plugin automatically restores both Homey\'s native iCal cron and any backed-up Beds24 Homey iCal slots.', 'ejames-channel-sync-homey' ); ?>
+												</p>
+												<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+													<button type="button" id="homey-sync-scan-beds24-ical-btn" class="button button-secondary" <?php echo $beds24_connected ? '' : 'disabled'; ?>>
+														🔍 <?php echo esc_html__( 'Scan Beds24 Homey iCal Feeds', 'ejames-channel-sync-homey' ); ?>
+													</button>
+													<button type="button" id="homey-sync-disable-beds24-ical-btn" class="button button-secondary" style="border-color:#d97706; color:#92400e;" <?php echo $beds24_connected ? '' : 'disabled'; ?>>
+														⏸️ <?php echo esc_html__( 'Disable Homey iCal Imports in Beds24', 'ejames-channel-sync-homey' ); ?>
+													</button>
+													<button type="button" id="homey-sync-restore-beds24-ical-btn" class="button button-secondary" <?php echo ( $beds24_connected && $ical_backup_count > 0 ) ? '' : 'disabled'; ?>>
+														♻️ <?php echo esc_html__( 'Restore Homey iCal Imports in Beds24', 'ejames-channel-sync-homey' ); ?>
+													</button>
+													<span id="homey-beds24-ical-spinner" class="spinner" style="float:none; margin:0; display:none;"></span>
+												</div>
+												<p id="homey-beds24-ical-backup-meta" class="description" style="margin-top: 6px; font-weight: 500; color: #334155;">
+													<?php
+													if ( $ical_backup_count > 0 ) {
+														echo esc_html(
+															sprintf(
+																/* translators: %d: slot count */
+																__( 'Backup saved: %d Homey iCal slot(s)', 'ejames-channel-sync-homey' ),
+																$ical_backup_count
+															)
+														);
+														echo ' (<span class="homey-cs-admin-local-dt" data-utc="' . esc_attr( $ical_backup_time ) . '">' . esc_html( $ical_backup_time ) . '</span>)';
+													} else {
+														echo esc_html__( 'No disabled Homey iCal backup currently stored.', 'ejames-channel-sync-homey' );
+													}
+													?>
+												</p>
+												<div id="homey-beds24-ical-status" class="homey-sync-status-box" style="display:none; margin-top: 10px; margin-bottom: 0;"></div>
+												<div id="homey-beds24-ical-scan-results" style="display:none;"></div>
+											</div>
+										</div>
 									</fieldset>
 								</td>
 							</tr>

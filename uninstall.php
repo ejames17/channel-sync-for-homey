@@ -78,6 +78,7 @@ if ( ! empty( $listings ) ) {
 
 // 2. Delete options stored in wp_options table.
 delete_option( 'ejames_channel_sync_options' );
+delete_option( 'ejames_channel_sync_beds24_ical_backup' );
 delete_option( 'homey_channel_sync_options' ); // Keep legacy clean backup
 delete_option( 'homey_channel_sync_settings' );
 delete_option( 'ejames_sync_execution_logs' );
@@ -87,9 +88,15 @@ delete_option( 'homey_sync_execution_logs' );
 delete_transient( 'ejames_sync_pms_inventory' );
 delete_transient( 'homey_sync_pms_inventory' );
 
-// 4. Clear scheduled background WP-Cron tasks.
+// 4. Clear scheduled background WP-Cron tasks & ensure Homey native iCal cron is restored if active.
 $next_cron_timestamp = wp_next_scheduled( 'ejames_channel_sync_cron_hook' );
 if ( false !== $next_cron_timestamp ) {
 	wp_unschedule_event( $next_cron_timestamp, 'ejames_channel_sync_cron_hook' );
 }
 wp_clear_scheduled_hook( 'ejames_channel_sync_cron_hook' );
+
+if ( ( function_exists( 'homey_ical_sync_callback' ) || post_type_exists( 'listing' ) ) && ! wp_next_scheduled( 'homey_ical_sync' ) ) {
+	$schedules = function_exists( 'wp_get_schedules' ) ? wp_get_schedules() : array();
+	$interval  = isset( $schedules['hourlyfour'] ) ? 'hourlyfour' : 'twicedaily';
+	wp_schedule_event( time() + 60, $interval, 'homey_ical_sync' );
+}

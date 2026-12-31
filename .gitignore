@@ -3,6 +3,7 @@ GEMINI.md
 debug.log
 .DS_Store
 screenshots/development/
+local dev screenshots/
 
 # Playwright E2E secure cache & report folders
 .env
