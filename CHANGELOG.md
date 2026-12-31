@@ -1,3 +1,11 @@
+# [1.3.0](https://github.com/ejames17/channel-sync-for-homey/compare/v1.2.0...v1.3.0) (2026-12-31)
+
+
+### Features
+
+* **reservations:** complete bidirectional Beds24 API v2 sync, iCal manager, and dashboard UX ([84645bc](https://github.com/ejames17/channel-sync-for-homey/commit/84645bceaf0e272551a567334902485db40f20d7))
+* **reservations:** wip real-time bidirectional reservation sync and Beds24 webhook ([380c500](https://github.com/ejames17/channel-sync-for-homey/commit/380c5000a07c59f13aa5522518215734e4ffa02a))
+
 # [1.2.0](https://github.com/ejames17/channel-sync-for-homey/compare/v1.1.4...v1.2.0) (2026-12-29)
 
 
