@@ -56,4 +56,12 @@ interface Homey_Sync_Adapter_Interface {
 	 * @return array Response structure containing 'success', 'booking_id', or 'error'.
 	 */
 	public function push_booking( array $booking_payload ): array;
+
+	/**
+	 * Retrieve bookings from the channel manager (for forward-looking pull & reconciliation).
+	 *
+	 * @param array $params Optional query filters (e.g. departureFrom, roomId, id, status).
+	 * @return array Response structure containing 'success', 'bookings', and 'error'.
+	 */
+	public function get_bookings( array $params = array() ): array;
 }

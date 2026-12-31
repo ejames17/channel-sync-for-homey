@@ -55,17 +55,22 @@ class Homey_Channel_Sync_Admin {
 	 * @return array<string, mixed> Default settings.
 	 */
 	public function get_defaults(): array {
-		return array(
-			'active_channel'                 => 'beds24',
-			'beds24_auth_method'             => 'exchange', // 'exchange' or 'longlife'
-			'beds24_invite_code'             => '',
-			'beds24_access_token'            => '',
-			'beds24_access_token_expires_at' => 0,
-			'beds24_refresh_token'           => '',
-			'feature_price_sync'             => '0',
-			'feature_booking_ingestion'      => '0',
-			'cron_schedule'                  => 'twicedaily',
-			'enable_debug_log'               => '0',
+		return array_merge(
+			array(
+				'active_channel'                 => 'beds24',
+				'beds24_auth_method'             => 'exchange', // 'exchange' or 'longlife'
+				'beds24_invite_code'             => '',
+				'beds24_access_token'            => '',
+				'beds24_access_token_expires_at' => 0,
+				'beds24_refresh_token'           => '',
+				'feature_price_sync'             => '0',
+				'feature_booking_ingestion'      => '0',
+				'push_pending_requests'          => '0',
+				'webhook_secret'                 => '',
+				'cron_schedule'                  => 'twicedaily',
+				'enable_debug_log'               => '0',
+			),
+			Homey_Channel_Sync_Rate_Adjuster::get_default_options()
 		);
 	}
 
@@ -89,12 +94,16 @@ class Homey_Channel_Sync_Admin {
 		$sanitized['beds24_access_token']            = sanitize_text_field( $input['beds24_access_token'] ?? $defaults['beds24_access_token'] );
 		$sanitized['beds24_access_token_expires_at'] = (int) ( $input['beds24_access_token_expires_at'] ?? $defaults['beds24_access_token_expires_at'] );
 		$sanitized['beds24_refresh_token']           = sanitize_text_field( $input['beds24_refresh_token'] ?? $defaults['beds24_refresh_token'] );
-		$sanitized['feature_price_sync']             = isset( $input['feature_price_sync'] ) && '1' === $input['feature_price_sync'] ? '1' : '0';
-		$sanitized['feature_booking_ingestion']      = isset( $input['feature_booking_ingestion'] ) && '1' === $input['feature_booking_ingestion'] ? '1' : '0';
+		$sanitized['feature_price_sync']             = isset( $input['feature_price_sync'] ) && '1' === (string) $input['feature_price_sync'] ? '1' : '0';
+		$sanitized['feature_booking_ingestion']      = isset( $input['feature_booking_ingestion'] ) && '1' === (string) $input['feature_booking_ingestion'] ? '1' : '0';
+		$sanitized['push_pending_requests']          = isset( $input['push_pending_requests'] ) && '1' === (string) $input['push_pending_requests'] ? '1' : '0';
+		$sanitized['webhook_secret']                 = sanitize_text_field( (string) ( $input['webhook_secret'] ?? $defaults['webhook_secret'] ) );
 		$sanitized['cron_schedule']                  = sanitize_text_field( $input['cron_schedule'] ?? $defaults['cron_schedule'] );
-		$sanitized['enable_debug_log']               = isset( $input['enable_debug_log'] ) && '1' === $input['enable_debug_log'] ? '1' : '0';
+		$sanitized['enable_debug_log']               = isset( $input['enable_debug_log'] ) && '1' === (string) $input['enable_debug_log'] ? '1' : '0';
 
-		return $sanitized;
+		$rate_sanitized = Homey_Channel_Sync_Rate_Adjuster::sanitize_options( $input );
+
+		return array_merge( $sanitized, $rate_sanitized );
 	}
 
 	/**
@@ -159,6 +168,37 @@ class Homey_Channel_Sync_Admin {
 			}
 		}
 
+		// Pre-fetch Homey location taxonomy terms and mapped listing counts on settings tab.
+		$taxonomy_data = array(
+			'listing_city' => array(),
+			'listing_area' => array(),
+		);
+		if ( $active_tab === 'settings' ) {
+			$taxonomy_data = Homey_Channel_Sync_Rate_Adjuster::get_location_taxonomy_terms();
+		}
+
+		$rate_i18n = array(
+			'selectTerm'       => __( '-- Select Term --', 'ejames-channel-sync-homey' ),
+			'noTermsAvailable' => __( 'No terms available', 'ejames-channel-sync-homey' ),
+			'areaCityLabel'    => __( 'Area / City (listing_city)', 'ejames-channel-sync-homey' ),
+			'subareaLabel'     => __( 'Subarea (listing_area)', 'ejames-channel-sync-homey' ),
+			'modePercentage'   => __( 'Percentage (%)', 'ejames-channel-sync-homey' ),
+			'modeFixed'        => __( 'Fixed ($/night)', 'ejames-channel-sync-homey' ),
+			'modeExclude'      => __( 'Exclude (Keep Raw PMS Rate)', 'ejames-channel-sync-homey' ),
+			'floorPlaceholder' => __( 'Global default', 'ejames-channel-sync-homey' ),
+			'rawRateLabel'     => __( 'Raw ($100.00)', 'ejames-channel-sync-homey' ),
+			'clampedSuffix'    => __( '(floor clamped)', 'ejames-channel-sync-homey' ),
+			'nonPosSuffix'     => __( '(min positive guard)', 'ejames-channel-sync-homey' ),
+			'examplePrefix'    => __( 'Example:', 'ejames-channel-sync-homey' ),
+			'pmsRateLabel'     => __( 'PMS rate', 'ejames-channel-sync-homey' ),
+			'webRateLabel'     => __( 'Website nightly rate', 'ejames-channel-sync-homey' ),
+			'matchedSingular'  => __( '1 mapped listing', 'ejames-channel-sync-homey' ),
+			'matchedPlural'    => __( '%d mapped listings', 'ejames-channel-sync-homey' ),
+			'moveUp'           => __( 'Move Up', 'ejames-channel-sync-homey' ),
+			'moveDown'         => __( 'Move Down', 'ejames-channel-sync-homey' ),
+			'remove'           => __( 'Remove', 'ejames-channel-sync-homey' ),
+		);
+
 		// Inline custom CSS for a highly polished, modern Admin UI experience
 		$custom_css = "
 			.homey-sync-wrap { margin-top: 20px; max-width: 1100px; font-family: -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Oxygen-Sans,Ubuntu,Cantarell,sans-serif; }
@@ -207,6 +247,26 @@ class Homey_Channel_Sync_Admin {
 			.mapping-match-badge { display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 10px; font-weight: 700; margin-left: 5px; }
 			.mapping-match-badge.high { background: #46b450; color: #fff; }
 			.mapping-match-badge.none { display: none; }
+
+			/* Web Rate Adjustment Admin Styles */
+			.homey-rate-preview-box { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 14px 16px; margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+			.homey-rate-preview-result { font-size: 14px; font-weight: 600; color: #0f172a; }
+			.homey-rate-preview-arrow { color: #f15a24; font-weight: 700; margin: 0 6px; }
+			.homey-rate-preview-clamp { display: inline-block; background: #fef3c7; color: #92400e; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 10px; margin-left: 6px; }
+			.homey-rate-badge { display: inline-block; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; line-height: 1.3; margin-bottom: 6px; }
+			.homey-rate-badge-global { background: #e0f2fe; color: #0369a1; }
+			.homey-rate-badge-listing_city { background: #ede9fe; color: #6d28d9; }
+			.homey-rate-badge-listing_area { background: #fce7f3; color: #be185d; }
+			.homey-rate-badge-listing { background: #dcfce7; color: #15803d; }
+			.homey-rate-badge-excluded { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+			.homey-rate-badge-disabled { background: #f3f4f6; color: #6b7280; }
+			.homey-listing-override-wrap { display: flex; flex-direction: column; gap: 6px; }
+			.homey-listing-override-fields { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+			.homey-listing-override-fields select, .homey-listing-override-fields input { font-size: 12px; height: 28px; min-height: 28px; padding: 2px 6px; }
+			.homey-area-rules-table th, .homey-area-rules-table td { vertical-align: middle !important; padding: 8px 6px !important; }
+			.homey-area-rules-table input[type=number], .homey-area-rules-table select { max-width: 100%; }
+			.homey-priority-pill { display: inline-block; min-width: 24px; text-align: center; background: #f1f5f9; color: #334155; font-weight: 700; font-size: 11px; padding: 2px 6px; border-radius: 10px; }
+			.homey-rule-actions { display: flex; gap: 4px; align-items: center; }
 		";
 		wp_register_style( 'homey-sync-admin-css', false );
 		wp_enqueue_style( 'homey-sync-admin-css' );
@@ -700,11 +760,568 @@ class Homey_Channel_Sync_Admin {
 						}
 					});
 				});
+
+				// ==========================================
+				// WEB RATE ADJUSTMENT LIVE CALCULATOR & RULES
+				// ==========================================
+				var taxData = window.homeySyncTaxonomyData || { listing_city: [], listing_area: [] };
+				var rateI18n = window.homeySyncRateI18n || {};
+
+				function computeAdjustedRatePreview(rawRate, mode, value, rounding, minFloor) {
+					if (mode === 'exclude') {
+						return { rate: rawRate, clamped: false, reason: '' };
+					}
+					var numVal = parseFloat(value);
+					if (isNaN(numVal)) numVal = 0;
+
+					var computed = (mode === 'fixed')
+						? (rawRate + numVal)
+						: (rawRate * (1 + (numVal / 100)));
+
+					computed = Math.round(computed * 1000000) / 1000000;
+
+					var adjusted;
+					if (rounding === 'floor') {
+						adjusted = Math.floor(computed);
+					} else if (rounding === 'ceil') {
+						adjusted = Math.ceil(computed);
+					} else if (rounding === 'exact') {
+						adjusted = Math.round(computed * 100) / 100;
+					} else {
+						adjusted = Math.round(computed);
+					}
+
+					var clamped = false;
+					var reason = '';
+					var floorNum = parseFloat(minFloor);
+					if (!isNaN(floorNum) && floorNum > 0 && adjusted < floorNum) {
+						adjusted = floorNum;
+						clamped = true;
+						reason = 'floor';
+					}
+					if (adjusted <= 0) {
+						adjusted = (rounding === 'exact') ? 0.01 : 1.0;
+						clamped = true;
+						reason = 'non_positive';
+					}
+
+					return { rate: adjusted, clamped: clamped, reason: reason };
+				}
+
+				function updatePromoStackingNotice() {
+					var notice = $('#homey-promo-stacking-notice');
+					if (notice.length === 0) return;
+
+					var enabled = $('#rate_adjustment_enabled').is(':checked');
+					var globalVal = parseFloat($('#rate_adjustment_value').val());
+					var hasNegative = (!isNaN(globalVal) && globalVal < 0);
+
+					if (!hasNegative) {
+						$('#homey-area-rules-tbody tr.homey-area-rule-row').each(function() {
+							var rMode = $(this).find('.homey-rule-mode').val();
+							var rVal = parseFloat($(this).find('.homey-rule-value').val());
+							if (rMode !== 'exclude' && !isNaN(rVal) && rVal < 0) {
+								hasNegative = true;
+								return false;
+							}
+						});
+					}
+
+					if (enabled && hasNegative) {
+						notice.slideDown(150);
+					} else {
+						notice.slideUp(150);
+					}
+				}
+
+				function updateGlobalRatePreview() {
+					var previewOut = $('#homey-global-rate-preview-output');
+					if (previewOut.length === 0) return;
+
+					var sampleRaw = parseFloat($('#homey-rate-preview-sample').val());
+					if (isNaN(sampleRaw) || sampleRaw <= 0) sampleRaw = 100;
+
+					var mode = $('#rate_adjustment_mode').val() || 'percentage';
+					var value = $('#rate_adjustment_value').val() || '0';
+					var rounding = $('#rate_adjustment_rounding').val() || 'nearest';
+					var minFloor = $('#rate_adjustment_min_floor').val() || '';
+
+					var res = computeAdjustedRatePreview(sampleRaw, mode, value, rounding, minFloor);
+					var clampHtml = '';
+					if (res.clamped) {
+						var badgeTxt = (res.reason === 'non_positive')
+							? (rateI18n.nonPosSuffix || '(min positive guard)')
+							: (rateI18n.clampedSuffix || '(floor clamped)');
+						clampHtml = ' <span class=\"homey-rate-preview-clamp\">' + badgeTxt + '</span>';
+					}
+
+					previewOut.html(
+						(rateI18n.examplePrefix || 'Example:') + ' $' + sampleRaw.toFixed(2) + ' ' +
+						(rateI18n.pmsRateLabel || 'PMS rate') +
+						'<span class=\"homey-rate-preview-arrow\">&rarr;</span>$' +
+						res.rate.toFixed(2) + ' ' + (rateI18n.webRateLabel || 'Website nightly rate') + clampHtml
+					);
+
+					updateAllAreaRulePreviews();
+					updatePromoStackingNotice();
+				}
+
+				function getTermObj(taxonomy, termId) {
+					var list = taxData[taxonomy] || [];
+					for (var i = 0; i < list.length; i++) {
+						if (String(list[i].term_id) === String(termId)) {
+							return list[i];
+						}
+					}
+					return null;
+				}
+
+				function populateRuleTermOptions(row, selectedTermId) {
+					var tax = row.find('.homey-rule-taxonomy').val() || 'listing_city';
+					var termSelect = row.find('.homey-rule-term');
+					var terms = taxData[tax] || [];
+
+					termSelect.empty();
+					if (terms.length === 0) {
+						termSelect.append('<option value=\"\">' + (rateI18n.noTermsAvailable || 'No terms available') + '</option>');
+					} else {
+						termSelect.append('<option value=\"\">' + (rateI18n.selectTerm || '-- Select Term --') + '</option>');
+						$.each(terms, function(idx, t) {
+							var sel = (String(t.term_id) === String(selectedTermId)) ? 'selected' : '';
+							termSelect.append($('<option>').val(t.term_id).text(t.name).prop('selected', !!sel));
+						});
+					}
+					updateAreaRuleRowUI(row);
+				}
+
+				function updateAreaRuleRowUI(row) {
+					var tax = row.find('.homey-rule-taxonomy').val() || 'listing_city';
+					var termId = row.find('.homey-rule-term').val() || '';
+					var mode = row.find('.homey-rule-mode').val() || 'percentage';
+					var valInput = row.find('.homey-rule-value');
+					var floorInput = row.find('.homey-rule-floor');
+					var countCell = row.find('.homey-rule-matched-count');
+					var previewCell = row.find('.homey-rule-preview');
+
+					var termObj = getTermObj(tax, termId);
+					var count = termObj ? (termObj.mapped_count || 0) : 0;
+					if (termId) {
+						var countText = (count === 1)
+							? (rateI18n.matchedSingular || '1 mapped listing')
+							: (rateI18n.matchedPlural || '%d mapped listings').replace('%d', count);
+						countCell.html('<span class=\"homey-sync-badge\">' + countText + '</span>');
+					} else {
+						countCell.html('<span class=\"description\">—</span>');
+					}
+
+					if (mode === 'exclude') {
+						valInput.prop('disabled', true);
+						floorInput.prop('disabled', true);
+						previewCell.html('<span class=\"description\">' + (rateI18n.rawRateLabel || 'Raw ($100.00)') + '</span>');
+					} else {
+						valInput.prop('disabled', false);
+						floorInput.prop('disabled', false);
+
+						var globalRounding = $('#rate_adjustment_rounding').val() || 'nearest';
+						var globalFloor = $('#rate_adjustment_min_floor').val() || '';
+						var effectiveFloor = floorInput.val() !== '' ? floorInput.val() : globalFloor;
+						var res = computeAdjustedRatePreview(100, mode, valInput.val(), globalRounding, effectiveFloor);
+						var clampTag = res.clamped ? ' <span class=\"homey-rate-preview-clamp\">' + (rateI18n.clampedSuffix || '(floor clamped)') + '</span>' : '';
+						previewCell.html('$100.00 &rarr; <strong>$' + res.rate.toFixed(2) + '</strong>' + clampTag);
+					}
+				}
+
+				function updateAllAreaRulePreviews() {
+					$('#homey-area-rules-tbody tr.homey-area-rule-row').each(function() {
+						updateAreaRuleRowUI($(this));
+					});
+				}
+
+				function reindexAreaRuleRows() {
+					$('#homey-area-rules-tbody tr.homey-area-rule-row').each(function(idx) {
+						var row = $(this);
+						row.find('.homey-priority-pill').text('#' + (idx + 1));
+						row.find('.homey-rule-taxonomy').attr('name', 'rate_adjustment_area_rules[' + idx + '][taxonomy]');
+						row.find('.homey-rule-term').attr('name', 'rate_adjustment_area_rules[' + idx + '][term_id]');
+						row.find('.homey-rule-mode').attr('name', 'rate_adjustment_area_rules[' + idx + '][mode]');
+						row.find('.homey-rule-value').attr('name', 'rate_adjustment_area_rules[' + idx + '][value]');
+						row.find('.homey-rule-floor').attr('name', 'rate_adjustment_area_rules[' + idx + '][min_floor]');
+					});
+				}
+
+				function appendNewAreaRuleRow(defaultTax) {
+					var tbody = $('#homey-area-rules-tbody');
+					tbody.find('.homey-area-rules-empty').remove();
+
+					var tax = defaultTax || ((taxData.listing_city && taxData.listing_city.length > 0) ? 'listing_city' : 'listing_area');
+					var idx = tbody.find('tr.homey-area-rule-row').length;
+
+					var rowHtml =
+						'<tr class=\"homey-area-rule-row\">' +
+							'<td><span class=\"homey-priority-pill\">#' + (idx + 1) + '</span></td>' +
+							'<td>' +
+								'<select class=\"homey-rule-taxonomy\" name=\"rate_adjustment_area_rules[' + idx + '][taxonomy]\">' +
+									'<option value=\"listing_city\" ' + (tax === 'listing_city' ? 'selected' : '') + '>' + (rateI18n.areaCityLabel || 'Area / City (listing_city)') + '</option>' +
+									'<option value=\"listing_area\" ' + (tax === 'listing_area' ? 'selected' : '') + '>' + (rateI18n.subareaLabel || 'Subarea (listing_area)') + '</option>' +
+								'</select>' +
+							'</td>' +
+							'<td><select class=\"homey-rule-term\" name=\"rate_adjustment_area_rules[' + idx + '][term_id]\"></select></td>' +
+							'<td>' +
+								'<select class=\"homey-rule-mode\" name=\"rate_adjustment_area_rules[' + idx + '][mode]\">' +
+									'<option value=\"percentage\">' + (rateI18n.modePercentage || 'Percentage (%)') + '</option>' +
+									'<option value=\"fixed\">' + (rateI18n.modeFixed || 'Fixed ($/night)') + '</option>' +
+									'<option value=\"exclude\">' + (rateI18n.modeExclude || 'Exclude (Keep Raw PMS Rate)') + '</option>' +
+								'</select>' +
+							'</td>' +
+							'<td><input type=\"number\" step=\"0.01\" class=\"small-text homey-rule-value\" name=\"rate_adjustment_area_rules[' + idx + '][value]\" value=\"-10\" style=\"width:80px;\" /></td>' +
+							'<td><input type=\"number\" step=\"0.01\" min=\"0\" class=\"small-text homey-rule-floor\" name=\"rate_adjustment_area_rules[' + idx + '][min_floor]\" value=\"\" placeholder=\"' + (rateI18n.floorPlaceholder || 'Global default') + '\" style=\"width:95px;\" /></td>' +
+							'<td class=\"homey-rule-matched-count\"><span class=\"description\">—</span></td>' +
+							'<td class=\"homey-rule-preview\"></td>' +
+							'<td>' +
+								'<div class=\"homey-rule-actions\">' +
+									'<button type=\"button\" class=\"button button-small homey-rule-move-up\" title=\"' + (rateI18n.moveUp || 'Move Up') + '\">↑</button>' +
+									'<button type=\"button\" class=\"button button-small homey-rule-move-down\" title=\"' + (rateI18n.moveDown || 'Move Down') + '\">↓</button>' +
+									'<button type=\"button\" class=\"button button-small homey-rule-remove\" title=\"' + (rateI18n.remove || 'Remove') + '\" style=\"color:#d63638;\">✕</button>' +
+								'</div>' +
+							'</td>' +
+						'</tr>';
+
+					var row = $(rowHtml);
+					tbody.append(row);
+					populateRuleTermOptions(row, '');
+					reindexAreaRuleRows();
+					updatePromoStackingNotice();
+				}
+
+				$('#rate_adjustment_enabled, #rate_adjustment_mode, #rate_adjustment_value, #rate_adjustment_rounding, #rate_adjustment_min_floor, #homey-rate-preview-sample').on('input change', function() {
+					updateGlobalRatePreview();
+				});
+
+				$('#homey-add-area-rule-btn').on('click', function(e) {
+					e.preventDefault();
+					appendNewAreaRuleRow();
+				});
+
+				$(document).on('change', '.homey-rule-taxonomy', function() {
+					populateRuleTermOptions($(this).closest('tr.homey-area-rule-row'), '');
+				});
+
+				$(document).on('input change', '.homey-rule-term, .homey-rule-mode, .homey-rule-value, .homey-rule-floor', function() {
+					updateAreaRuleRowUI($(this).closest('tr.homey-area-rule-row'));
+					updatePromoStackingNotice();
+				});
+
+				$(document).on('click', '.homey-rule-remove', function(e) {
+					e.preventDefault();
+					$(this).closest('tr.homey-area-rule-row').remove();
+					reindexAreaRuleRows();
+					updatePromoStackingNotice();
+				});
+
+				$(document).on('click', '.homey-rule-move-up', function(e) {
+					e.preventDefault();
+					var row = $(this).closest('tr.homey-area-rule-row');
+					var prev = row.prev('tr.homey-area-rule-row');
+					if (prev.length > 0) {
+						row.insertBefore(prev);
+						reindexAreaRuleRows();
+					}
+				});
+
+				$(document).on('click', '.homey-rule-move-down', function(e) {
+					e.preventDefault();
+					var row = $(this).closest('tr.homey-area-rule-row');
+					var next = row.next('tr.homey-area-rule-row');
+					if (next.length > 0) {
+						row.insertAfter(next);
+						reindexAreaRuleRows();
+					}
+				});
+
+				// Per-listing override scope toggle on Tab 2 Mappings
+				$(document).on('change', '.homey-listing-override-scope', function() {
+					var scope = $(this).val();
+					var fieldsWrap = $(this).closest('.homey-listing-override-wrap').find('.homey-listing-override-fields');
+					if (scope === 'override') {
+						fieldsWrap.show();
+					} else {
+						fieldsWrap.hide();
+					}
+				});
+
+				// Initialize previews on load
+				updateGlobalRatePreview();
+
+				// ==========================================
+				// BIDIRECTIONAL RESERVATION SYNC HANDLERS
+				// ==========================================
+				$('#homey-sync-pull-bookings-btn').on('click', function(e) {
+					e.preventDefault();
+					var button = $(this);
+					var statusBox = $('#homey-reservations-sync-status');
+					var spinner = $('#homey-reservations-sync-spinner');
+
+					button.prop('disabled', true);
+					spinner.show();
+					statusBox.hide().removeClass('homey-sync-status-success homey-sync-status-error homey-sync-status-info');
+					statusBox.addClass('homey-sync-status-info').html('Pulling upcoming bookings from Beds24 API v2...').fadeIn();
+
+					$.post(ajaxurl, {
+						action: 'ejames_channel_sync_pull_bookings',
+						security: '" . wp_create_nonce( 'ejames_channel_sync_reservations_nonce' ) . "'
+					}, function(response) {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info');
+						if (response.success) {
+							statusBox.addClass('homey-sync-status-success').html(response.data.message).fadeIn();
+						} else {
+							statusBox.addClass('homey-sync-status-error').html('Error: ' + (response.data && response.data.message ? response.data.message : 'Failed to pull bookings.')).fadeIn();
+						}
+					}).fail(function() {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info').addClass('homey-sync-status-error').html('An unexpected server error occurred while pulling Beds24 bookings.').fadeIn();
+					});
+				});
+
+				$('#homey-sync-retry-pushes-btn').on('click', function(e) {
+					e.preventDefault();
+					var button = $(this);
+					var statusBox = $('#homey-reservations-sync-status');
+					var spinner = $('#homey-reservations-sync-spinner');
+
+					button.prop('disabled', true);
+					spinner.show();
+					statusBox.hide().removeClass('homey-sync-status-success homey-sync-status-error homey-sync-status-info');
+
+					$.post(ajaxurl, {
+						action: 'ejames_channel_sync_retry_failed_pushes',
+						security: '" . wp_create_nonce( 'ejames_channel_sync_reservations_nonce' ) . "'
+					}, function(response) {
+						spinner.hide();
+						button.prop('disabled', false);
+						if (response.success) {
+							statusBox.addClass('homey-sync-status-success').html(response.data.message).fadeIn();
+						} else {
+							statusBox.addClass('homey-sync-status-error').html('Error: ' + (response.data && response.data.message ? response.data.message : 'Failed retrying pushes.')).fadeIn();
+						}
+					}).fail(function() {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.addClass('homey-sync-status-error').html('An unexpected server error occurred while retrying failed pushes.').fadeIn();
+					});
+				});
+
+				$('#homey-sync-regen-secret-btn').on('click', function(e) {
+					e.preventDefault();
+					if (!confirm('Regenerating the webhook secret will immediately invalidate the old Webhook URL. Remember to paste the new URL into Beds24. Continue?')) {
+						return;
+					}
+					var button = $(this);
+					var statusBox = $('#homey-reservations-sync-status');
+					button.prop('disabled', true);
+
+					$.post(ajaxurl, {
+						action: 'ejames_channel_sync_regenerate_webhook_secret',
+						security: '" . wp_create_nonce( 'ejames_channel_sync_reservations_nonce' ) . "'
+					}, function(response) {
+						button.prop('disabled', false);
+						if (response.success) {
+							$('#beds24_webhook_url').val(response.data.webhook_url);
+							statusBox.removeClass('homey-sync-status-error').addClass('homey-sync-status-success').html(response.data.message).fadeIn();
+						} else {
+							statusBox.removeClass('homey-sync-status-success').addClass('homey-sync-status-error').html('Error: ' + (response.data && response.data.message ? response.data.message : 'Could not regenerate secret.')).fadeIn();
+						}
+					}).fail(function() {
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-success').addClass('homey-sync-status-error').html('Server error regenerating webhook secret.').fadeIn();
+					});
+				});
+
+				// ==========================================
+				// BEDS24 LEGACY HOMEY iCAL IMPORT MANAGER
+				// ==========================================
+				function formatUtcToLocal(utcStr) {
+					if (!utcStr) return '';
+					var iso = String(utcStr).trim().replace(' UTC', 'Z').replace(' ', 'T');
+					if (!/[Zz]|[+-]\d{2}:?\d{2}$/.test(iso)) iso += 'Z';
+					var dt = new Date(iso);
+					if (isNaN(dt.getTime())) return utcStr;
+					try {
+						return dt.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+					} catch (e) {
+						return utcStr;
+					}
+				}
+
+				function updateIcalBackupBadge(count, updatedAt) {
+					var restoreBtn = $('#homey-sync-restore-beds24-ical-btn');
+					var badge = $('#homey-beds24-ical-backup-meta');
+					count = parseInt(count || 0, 10);
+					if (count > 0) {
+						restoreBtn.prop('disabled', false);
+						var text = 'Backup saved: ' + count + ' Homey iCal slot(s)';
+						if (updatedAt) {
+							text += ' (' + formatUtcToLocal(updatedAt) + ')';
+						}
+						badge.text(text).show();
+					} else {
+						restoreBtn.prop('disabled', true);
+						badge.text('No disabled Homey iCal backup currently stored.').show();
+					}
+				}
+
+				// Convert initial server-rendered UTC timestamps in Admin Tab 3 to browser local time
+				$('.homey-cs-admin-local-dt[data-utc]').each(function() {
+					var \$el = $(this);
+					var localStr = formatUtcToLocal(\$el.attr('data-utc'));
+					if (localStr) {
+						\$el.text(localStr);
+					}
+				});
+
+				function renderIcalScanResults(data) {
+					var wrap = $('#homey-beds24-ical-scan-results');
+					var activeSlots = data.homey_active_slots || [];
+					var disabledSlots = data.homey_disabled_slots || [];
+					var allSlots = activeSlots.concat(disabledSlots);
+
+					if (allSlots.length === 0) {
+						wrap.html('<p class=\"description\" style=\"margin:8px 0 0 0;\">No Homey iCal URLs were detected on mapped Beds24 rooms.</p>').show();
+						return;
+					}
+
+					var html = '<table class=\"widefat striped\" style=\"margin-top:10px; font-size:12px;\">';
+					html += '<thead><tr><th>Listing</th><th>Prop / Room</th><th>Slot</th><th>Current Mode</th><th>Feed URL</th></tr></thead><tbody>';
+					$.each(allSlots, function(i, s) {
+						var isDisabled = String(s.import || '').toLowerCase() === 'disable';
+						var modeColor = isDisabled ? '#64748b' : '#b45309';
+						var modeText = isDisabled ? 'Disabled' : ('Active (' + $('<div>').text(s.import).html() + ')');
+						html += '<tr>' +
+							'<td>' + $('<div>').text(s.listing_title + ' (#' + s.listing_id + ')').html() + '</td>' +
+							'<td><code>' + $('<div>').text(s.property_id + ' / ' + s.room_id).html() + '</code></td>' +
+							'<td>Slot ' + parseInt(s.slot, 10) + '</td>' +
+							'<td style=\"font-weight:600; color:' + modeColor + ';\">' + modeText + '</td>' +
+							'<td style=\"word-break:break-all; max-width:260px;\"><code>' + $('<div>').text(s.iCalUri).html() + '</code></td>' +
+						'</tr>';
+					});
+					html += '</tbody></table>';
+					wrap.html(html).show();
+				}
+
+				$('#homey-sync-scan-beds24-ical-btn').on('click', function(e) {
+					e.preventDefault();
+					var button = $(this);
+					var statusBox = $('#homey-beds24-ical-status');
+					var spinner = $('#homey-beds24-ical-spinner');
+
+					button.prop('disabled', true);
+					spinner.show();
+					statusBox.hide().removeClass('homey-sync-status-success homey-sync-status-error homey-sync-status-info');
+					statusBox.addClass('homey-sync-status-info').text('Scanning Beds24 iCal Import settings across mapped properties...').fadeIn();
+
+					$.post(ajaxurl, {
+						action: 'ejames_channel_sync_scan_beds24_ical',
+						security: '" . wp_create_nonce( 'ejames_channel_sync_reservations_nonce' ) . "'
+					}, function(response) {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info');
+						if (response.success) {
+							statusBox.addClass('homey-sync-status-success').text(response.data.message).fadeIn();
+							renderIcalScanResults(response.data);
+							updateIcalBackupBadge(response.data.backup_count, response.data.backup_updated_at);
+						} else {
+							statusBox.addClass('homey-sync-status-error').text('Error: ' + (response.data && response.data.message ? response.data.message : 'Scan failed.')).fadeIn();
+						}
+					}).fail(function() {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info').addClass('homey-sync-status-error').text('Server error while scanning Beds24 iCal settings.').fadeIn();
+					});
+				});
+
+				$('#homey-sync-disable-beds24-ical-btn').on('click', function(e) {
+					e.preventDefault();
+					if (!confirm('This will back up and disable all active Homey iCal import slots inside Beds24 for mapped rooms (third-party feeds like Whimstay/OTAs remain untouched). Continue?')) {
+						return;
+					}
+					var button = $(this);
+					var statusBox = $('#homey-beds24-ical-status');
+					var spinner = $('#homey-beds24-ical-spinner');
+
+					button.prop('disabled', true);
+					spinner.show();
+					statusBox.hide().removeClass('homey-sync-status-success homey-sync-status-error homey-sync-status-info');
+					statusBox.addClass('homey-sync-status-info').text('Backing up and disabling legacy Homey iCal imports in Beds24...').fadeIn();
+
+					$.post(ajaxurl, {
+						action: 'ejames_channel_sync_disable_beds24_ical',
+						security: '" . wp_create_nonce( 'ejames_channel_sync_reservations_nonce' ) . "'
+					}, function(response) {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info');
+						if (response.success) {
+							statusBox.addClass('homey-sync-status-success').text(response.data.message).fadeIn();
+							updateIcalBackupBadge(response.data.backup_count, response.data.backup_updated_at);
+							$('#homey-beds24-ical-scan-results').hide();
+						} else {
+							statusBox.addClass('homey-sync-status-error').text('Error: ' + (response.data && response.data.message ? response.data.message : 'Disable failed.')).fadeIn();
+						}
+					}).fail(function() {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info').addClass('homey-sync-status-error').text('Server error while disabling Beds24 Homey iCal imports.').fadeIn();
+					});
+				});
+
+				$('#homey-sync-restore-beds24-ical-btn').on('click', function(e) {
+					e.preventDefault();
+					if (!confirm('Restore all previously disabled Homey iCal import slots in Beds24 back to their original settings?')) {
+						return;
+					}
+					var button = $(this);
+					var statusBox = $('#homey-beds24-ical-status');
+					var spinner = $('#homey-beds24-ical-spinner');
+
+					button.prop('disabled', true);
+					spinner.show();
+					statusBox.hide().removeClass('homey-sync-status-success homey-sync-status-error homey-sync-status-info');
+					statusBox.addClass('homey-sync-status-info').text('Restoring backed-up Homey iCal imports in Beds24...').fadeIn();
+
+					$.post(ajaxurl, {
+						action: 'ejames_channel_sync_restore_beds24_ical',
+						security: '" . wp_create_nonce( 'ejames_channel_sync_reservations_nonce' ) . "'
+					}, function(response) {
+						spinner.hide();
+						statusBox.removeClass('homey-sync-status-info');
+						if (response.success) {
+							statusBox.addClass('homey-sync-status-success').text(response.data.message).fadeIn();
+							updateIcalBackupBadge(response.data.backup_count, response.data.backup_updated_at);
+							$('#homey-beds24-ical-scan-results').hide();
+						} else {
+							button.prop('disabled', false);
+							statusBox.addClass('homey-sync-status-error').text('Error: ' + (response.data && response.data.message ? response.data.message : 'Restore failed.')).fadeIn();
+						}
+					}).fail(function() {
+						spinner.hide();
+						button.prop('disabled', false);
+						statusBox.removeClass('homey-sync-status-info').addClass('homey-sync-status-error').text('Server error while restoring Beds24 Homey iCal imports.').fadeIn();
+					});
+				});
 			});
 		";
 		wp_register_script( 'homey-sync-admin-js', false, array( 'jquery' ), false, true );
 		wp_enqueue_script( 'homey-sync-admin-js' );
-		wp_add_inline_script( 'homey-sync-admin-js', 'window.homeyPmsInventory = ' . wp_json_encode( $pms_inventory ) . ';', 'before' );
+		wp_add_inline_script(
+			'homey-sync-admin-js',
+			'window.homeyPmsInventory = ' . wp_json_encode( $pms_inventory ) . ';' .
+			'window.homeySyncTaxonomyData = ' . wp_json_encode( $taxonomy_data ) . ';' .
+			'window.homeySyncRateI18n = ' . wp_json_encode( $rate_i18n ) . ';',
+			'before'
+		);
 		wp_add_inline_script( 'homey-sync-admin-js', $custom_js );
 	}
 
@@ -793,11 +1410,29 @@ class Homey_Channel_Sync_Admin {
 						continue;
 					}
 
-					$property_id = sanitize_text_field( $mapping_data['property_id'] ?? '' );
-					$room_id     = sanitize_text_field( $mapping_data['room_id'] ?? '' );
+					$property_id = sanitize_text_field( wp_unslash( $mapping_data['property_id'] ?? '' ) );
+					$room_id     = sanitize_text_field( wp_unslash( $mapping_data['room_id'] ?? '' ) );
 
 					update_post_meta( $listing_id, '_homey_sync_cm_property_id', $property_id );
 					update_post_meta( $listing_id, '_homey_sync_cm_room_id', $room_id );
+
+					// Persist optional per-listing Web Rate Adjustment override.
+					if ( isset( $mapping_data['rate_override_scope'] ) ) {
+						$override = Homey_Channel_Sync_Rate_Adjuster::sanitize_listing_override(
+							array(
+								'scope'     => wp_unslash( $mapping_data['rate_override_scope'] ?? 'inherit' ),
+								'mode'      => wp_unslash( $mapping_data['rate_override_mode'] ?? 'percentage' ),
+								'value'     => wp_unslash( $mapping_data['rate_override_value'] ?? 0 ),
+								'min_floor' => wp_unslash( $mapping_data['rate_override_floor'] ?? '' ),
+							)
+						);
+
+						if ( 'inherit' === $override['scope'] ) {
+							delete_post_meta( $listing_id, Homey_Channel_Sync_Rate_Adjuster::META_LISTING_OVERRIDE );
+						} else {
+							update_post_meta( $listing_id, Homey_Channel_Sync_Rate_Adjuster::META_LISTING_OVERRIDE, $override );
+						}
+					}
 				}
 
 				// Re-hook the actions to preserve system state
@@ -812,8 +1447,30 @@ class Homey_Channel_Sync_Admin {
 		}
 
 		if ( $current_tab === 'settings' ) {
+			$was_price_sync_enabled   = '1' === (string) ( $this->options['feature_price_sync'] ?? '0' );
+			$was_booking_sync_enabled = '1' === (string) ( $this->options['feature_booking_ingestion'] ?? '0' );
+			$was_rate_adj_enabled     = '1' === (string) ( $this->options['rate_adjustment_enabled'] ?? '0' );
+
 			$this->options['feature_price_sync']        = isset( $_POST['feature_price_sync'] ) ? '1' : '0';
 			$this->options['feature_booking_ingestion'] = isset( $_POST['feature_booking_ingestion'] ) ? '1' : '0';
+			$this->options['push_pending_requests']     = isset( $_POST['push_pending_requests'] ) ? '1' : '0';
+
+			// Ensure a cryptographic webhook secret exists whenever reservation sync is enabled.
+			if ( '1' === $this->options['feature_booking_ingestion'] && empty( $this->options['webhook_secret'] ) ) {
+				$this->options['webhook_secret'] = wp_generate_password( 32, false, false );
+			}
+
+			// Direct Booking Web Rate Adjustment settings.
+			$this->options['rate_adjustment_enabled']            = isset( $_POST['rate_adjustment_enabled'] ) ? '1' : '0';
+			$this->options['rate_adjustment_mode']               = sanitize_text_field( wp_unslash( $_POST['rate_adjustment_mode'] ?? 'percentage' ) );
+			$this->options['rate_adjustment_value']              = wp_unslash( $_POST['rate_adjustment_value'] ?? '0' );
+			$this->options['rate_adjustment_rounding']           = sanitize_text_field( wp_unslash( $_POST['rate_adjustment_rounding'] ?? 'nearest' ) );
+			$this->options['rate_adjustment_min_floor']          = sanitize_text_field( wp_unslash( $_POST['rate_adjustment_min_floor'] ?? '' ) );
+			$this->options['rate_adjustment_show_strikethrough'] = isset( $_POST['rate_adjustment_show_strikethrough'] ) ? '1' : '0';
+			$raw_area_rules                                      = isset( $_POST['rate_adjustment_area_rules'] ) && is_array( $_POST['rate_adjustment_area_rules'] )
+				? wp_unslash( $_POST['rate_adjustment_area_rules'] )
+				: array();
+			$this->options['rate_adjustment_area_rules']         = $raw_area_rules;
 
 			$old_schedule                   = $this->options['cron_schedule'] ?? 'twicedaily';
 			$new_schedule                   = sanitize_text_field( wp_unslash( $_POST['cron_schedule'] ?? 'twicedaily' ) );
@@ -828,12 +1485,47 @@ class Homey_Channel_Sync_Admin {
 				wp_schedule_event( time() + 60, $new_schedule, 'ejames_channel_sync_cron_hook' );
 			}
 
-			// If dynamic price sync is disabled, cleanly roll back listings to static defaults
-			if ( '0' === $this->options['feature_price_sync'] ) {
+			// Immediately clear Homey native iCal cron if bidirectional reservation sync is enabled,
+			// OR restore legacy Homey iCal cron & backed-up Beds24 Homey iCal imports when toggled OFF.
+			if ( '1' === $this->options['feature_booking_ingestion'] && wp_next_scheduled( 'homey_ical_sync' ) ) {
+				wp_clear_scheduled_hook( 'homey_ical_sync' );
+				Homey_Sync_Logger::log( 'info', 'Cleared Homey theme native homey_ical_sync cron schedule on settings save.' );
+			} elseif ( $was_booking_sync_enabled && '0' === $this->options['feature_booking_ingestion'] ) {
+				$res_mgr      = new Homey_Channel_Sync_Reservations();
+				$restore_info = $res_mgr->restore_all_legacy_ical_settings();
+
+				$notice_parts = array();
+				if ( ! empty( $restore_info['cron_restored'] ) ) {
+					$notice_parts[] = esc_html__( 'Homey native iCal sync cron has been re-scheduled.', 'ejames-channel-sync-homey' );
+				}
+				if ( ! empty( $restore_info['beds24_had_backup'] ) ) {
+					$notice_parts[] = $restore_info['beds24_message'];
+				}
+				if ( ! empty( $notice_parts ) ) {
+					add_settings_error(
+						'ejames_channel_sync_messages',
+						'ejames_ical_restored_notice',
+						implode( ' ', $notice_parts ),
+						! empty( $restore_info['beds24_success'] ) ? 'info' : 'error'
+					);
+				}
+			}
+
+			// Only roll back dynamic pricing fields when Dynamic Price Sync transitions from ON -> OFF.
+			if ( $was_price_sync_enabled && '0' === $this->options['feature_price_sync'] ) {
 				$this->revert_to_default_pricing();
 			}
 
 			add_settings_error( 'ejames_channel_sync_messages', 'ejames_channel_sync_updated', esc_html__( 'Sync Schedules and Feature toggles updated.', 'ejames-channel-sync-homey' ), 'updated' );
+
+			if ( $was_rate_adj_enabled && '0' === $this->options['rate_adjustment_enabled'] && '1' === $this->options['feature_price_sync'] ) {
+				add_settings_error(
+					'ejames_channel_sync_messages',
+					'ejames_rate_adjustment_disabled_notice',
+					esc_html__( 'Web Rate Adjustment has been disabled. Click "Sync Now (Force Update)" or wait for the next scheduled sync to revert listings cleanly to unadjusted raw PMS rates.', 'ejames-channel-sync-homey' ),
+					'info'
+				);
+			}
 		}
 
 		if ( $current_tab === 'logs' ) {
@@ -851,7 +1543,7 @@ class Homey_Channel_Sync_Admin {
 		$listings = get_posts(
 			array(
 				'post_type'      => 'listing',
-				'posts_per_page' => 100,
+				'posts_per_page' => -1,
 				'post_status'    => 'any',
 			)
 		);
@@ -887,10 +1579,11 @@ class Homey_Channel_Sync_Admin {
 				update_post_meta( $listing_id, 'homey_day_date_price', $original_day_date_price );
 			}
 
-			// Delete all synced custom metadata keys cleanly
-			delete_post_meta( $listing_id, '_homey_sync_cm_property_id' );
-			delete_post_meta( $listing_id, '_homey_sync_cm_room_id' );
+			// Delete synced pricing metadata while strictly preserving Property/Room ID mappings
+			// (`_homey_sync_cm_property_id`, `_homey_sync_cm_room_id`) shared with Reservation Sync and companion plugins.
 			delete_post_meta( $listing_id, '_homey_sync_daily_rates' );
+			delete_post_meta( $listing_id, '_homey_sync_raw_daily_rates' );
+			delete_post_meta( $listing_id, '_homey_sync_applied_rate_rule' );
 			delete_post_meta( $listing_id, '_homey_sync_base_price_override' );
 			delete_post_meta( $listing_id, '_homey_sync_last_synced_at' );
 			delete_post_meta( $listing_id, '_homey_sync_original_night_price' );
@@ -1049,7 +1742,22 @@ class Homey_Channel_Sync_Admin {
 		);
 
 		if ( $success ) {
-			wp_send_json_success( array( 'message' => esc_html__( 'Connection successfully verified with Beds24 properties!', 'ejames-channel-sync-homey' ) ) );
+			$msg     = esc_html__( 'Connection successfully verified with Beds24 properties!', 'ejames-channel-sync-homey' );
+			$details = $adapter->get_token_details( $this->options );
+			if ( ! empty( $details['valid'] ) && ! empty( $details['scopes'] ) ) {
+				$scopes = $details['scopes'];
+				$msg   .= ' ' . sprintf(
+					/* translators: %s: comma-separated scopes */
+					esc_html__( 'Token scopes: %s.', 'ejames-channel-sync-homey' ),
+					esc_html( implode( ', ', $scopes ) )
+				);
+
+				$has_booking_write = in_array( 'all:bookings', $scopes, true ) || in_array( 'write:bookings', $scopes, true );
+				if ( ! $has_booking_write ) {
+					$msg .= ' ' . esc_html__( 'Note: Missing write:bookings/all:bookings scope required for outbound reservation push.', 'ejames-channel-sync-homey' );
+				}
+			}
+			wp_send_json_success( array( 'message' => $msg ) );
 		} else {
 			wp_send_json_error( array( 'message' => sprintf( esc_html__( 'Failed to connect: %s', 'ejames-channel-sync-homey' ), $adapter->get_last_error() ) ) );
 		}
@@ -1427,11 +2135,12 @@ class Homey_Channel_Sync_Admin {
 							<table class="widefat fixed striped" style="margin-top:20px;">
 								<thead>
 									<tr>
-										<th style="width: 70px;"><?php echo esc_html__( 'Thumbnail', 'ejames-channel-sync-homey' ); ?></th>
-										<th style="width: 30%;"><?php echo esc_html__( 'Listing Details', 'ejames-channel-sync-homey' ); ?></th>
+										<th style="width: 65px;"><?php echo esc_html__( 'Thumbnail', 'ejames-channel-sync-homey' ); ?></th>
+										<th style="width: 24%;"><?php echo esc_html__( 'Listing Details', 'ejames-channel-sync-homey' ); ?></th>
 										<th><?php echo esc_html__( 'Channel Property ID', 'ejames-channel-sync-homey' ); ?></th>
 										<th><?php echo esc_html__( 'Channel Room ID', 'ejames-channel-sync-homey' ); ?></th>
-										<th><?php echo esc_html__( 'Last Sync Status', 'ejames-channel-sync-homey' ); ?></th>
+										<th style="width: 23%;"><?php echo esc_html__( 'Web Rate Adjustment', 'ejames-channel-sync-homey' ); ?></th>
+										<th style="width: 110px;"><?php echo esc_html__( 'Last Sync Status', 'ejames-channel-sync-homey' ); ?></th>
 									</tr>
 								</thead>
 								<tbody>
@@ -1447,7 +2156,7 @@ class Homey_Channel_Sync_Admin {
 									if ( empty( $listings ) ) :
 										?>
 										<tr>
-											<td colspan="5" style="text-align:center; padding: 25px;">
+											<td colspan="6" style="text-align:center; padding: 25px;">
 												<strong>
 													<?php
 													if ( 'all' === $status_filter ) {
@@ -1467,6 +2176,21 @@ class Homey_Channel_Sync_Admin {
 											$room_id     = get_post_meta( $listing_id, '_homey_sync_cm_room_id', true );
 											$last_sync   = get_post_meta( $listing_id, '_homey_sync_last_synced_at', true );
 
+											$raw_override = get_post_meta( $listing_id, Homey_Channel_Sync_Rate_Adjuster::META_LISTING_OVERRIDE, true );
+											$override     = Homey_Channel_Sync_Rate_Adjuster::sanitize_listing_override( $raw_override );
+											$resolved     = Homey_Channel_Sync_Rate_Adjuster::resolve_rule( $listing_id, $this->options );
+											$badge_class  = 'homey-rate-badge homey-rate-badge-' . sanitize_html_class( (string) ( $resolved['source'] ?? 'disabled' ) );
+
+											$location_bits = array();
+											foreach ( array( 'listing_city', 'listing_area' ) as $loc_tax ) {
+												if ( taxonomy_exists( $loc_tax ) ) {
+													$loc_terms = wp_get_post_terms( $listing_id, $loc_tax, array( 'fields' => 'names' ) );
+													if ( ! is_wp_error( $loc_terms ) && ! empty( $loc_terms ) ) {
+														$location_bits[] = implode( ', ', $loc_terms );
+													}
+												}
+											}
+
 											$thumb = get_the_post_thumbnail( $listing_id, array( 50, 50 ), array( 'class' => 'mapping-thumb' ) );
 											if ( empty( $thumb ) ) {
 												$thumb = '<div class="mapping-thumb" style="display:flex;align-items:center;justify-content:center;font-size:20px;">🏠</div>';
@@ -1480,7 +2204,11 @@ class Homey_Channel_Sync_Admin {
 													</a>
 													<span class="mapping-match-badge none"></span>
 													<br/>
-													<span class="description">ID: <?php echo esc_html( (string) $listing_id ); ?> | Status: <code><?php echo esc_html( get_post_status( $listing_id ) ); ?></code></span>
+													<span class="description">ID: <?php echo esc_html( (string) $listing_id ); ?> | <?php echo esc_html__( 'Status:', 'ejames-channel-sync-homey' ); ?> <code><?php echo esc_html( get_post_status( $listing_id ) ); ?></code></span>
+													<?php if ( ! empty( $location_bits ) ) : ?>
+														<br/>
+														<span class="description" style="font-size:11px;">📍 <?php echo esc_html( implode( ' · ', $location_bits ) ); ?></span>
+													<?php endif; ?>
 												</td>
 												<td>
 													<!-- Dynamic Property Selector -->
@@ -1504,6 +2232,28 @@ class Homey_Channel_Sync_Admin {
 													<!-- Fallback Manual Input -->
 													<div class="homey-pms-manual-wrap">
 														<input type="text" name="homey_sync_mappings[<?php echo esc_attr( (string) $listing_id ); ?>][room_id]" value="<?php echo esc_attr( (string) $room_id ); ?>" class="regular-text homey-pms-room-input" style="width: 90%;" placeholder="e.g. 562134" />
+													</div>
+												</td>
+												<td>
+													<div class="homey-listing-override-wrap">
+														<div>
+															<span class="<?php echo esc_attr( $badge_class ); ?>" title="<?php echo esc_attr__( 'Effective resolved Web Rate Adjustment rule', 'ejames-channel-sync-homey' ); ?>">
+																<?php echo esc_html( (string) ( $resolved['label'] ?? '' ) ); ?>
+															</span>
+														</div>
+														<select class="homey-listing-override-scope" name="homey_sync_mappings[<?php echo esc_attr( (string) $listing_id ); ?>][rate_override_scope]" style="width:100%; max-width:210px; font-size:12px;">
+															<option value="inherit" <?php selected( $override['scope'], 'inherit' ); ?>><?php echo esc_html__( 'Inherit (Area / Global)', 'ejames-channel-sync-homey' ); ?></option>
+															<option value="override" <?php selected( $override['scope'], 'override' ); ?>><?php echo esc_html__( 'Custom Override', 'ejames-channel-sync-homey' ); ?></option>
+															<option value="exclude" <?php selected( $override['scope'], 'exclude' ); ?>><?php echo esc_html__( 'Exclude (Raw PMS Rate)', 'ejames-channel-sync-homey' ); ?></option>
+														</select>
+														<div class="homey-listing-override-fields" style="<?php echo 'override' === $override['scope'] ? '' : 'display:none;'; ?>">
+															<select name="homey_sync_mappings[<?php echo esc_attr( (string) $listing_id ); ?>][rate_override_mode]" style="width:74px;">
+																<option value="percentage" <?php selected( $override['mode'] ?? 'percentage', 'percentage' ); ?>><?php echo esc_html__( '%', 'ejames-channel-sync-homey' ); ?></option>
+																<option value="fixed" <?php selected( $override['mode'] ?? 'percentage', 'fixed' ); ?>><?php echo esc_html__( '$', 'ejames-channel-sync-homey' ); ?></option>
+															</select>
+															<input type="number" step="0.01" name="homey_sync_mappings[<?php echo esc_attr( (string) $listing_id ); ?>][rate_override_value]" value="<?php echo esc_attr( (string) ( $override['value'] ?? '0' ) ); ?>" placeholder="<?php echo esc_attr__( '-10', 'ejames-channel-sync-homey' ); ?>" style="width:65px;" title="<?php echo esc_attr__( 'Signed adjustment value (negative = discount, positive = markup)', 'ejames-channel-sync-homey' ); ?>" />
+															<input type="number" step="0.01" min="0" name="homey_sync_mappings[<?php echo esc_attr( (string) $listing_id ); ?>][rate_override_floor]" value="<?php echo esc_attr( (string) ( $override['min_floor'] ?? '' ) ); ?>" placeholder="<?php echo esc_attr__( 'Floor $', 'ejames-channel-sync-homey' ); ?>" style="width:68px;" title="<?php echo esc_attr__( 'Optional minimum nightly rate floor ($)', 'ejames-channel-sync-homey' ); ?>" />
+														</div>
 													</div>
 												</td>
 												<td>
@@ -1547,38 +2297,324 @@ class Homey_Channel_Sync_Admin {
 							<tr>
 								<th scope="row"><?php echo esc_html__( 'Reservation Sync', 'ejames-channel-sync-homey' ); ?></th>
 								<td>
+									<?php
+									$booking_sync_active = '1' === (string) ( $this->options['feature_booking_ingestion'] ?? '0' );
+									$webhook_url         = Homey_Channel_Sync_Reservations::get_webhook_url();
+									$failed_pushes_count = count(
+										get_posts(
+											array(
+												'post_type'      => 'homey_reservation',
+												'post_status'    => 'any',
+												'posts_per_page' => 25,
+												'fields'         => 'ids',
+												'meta_query'     => array(
+													array(
+														'key'     => '_beds24_sync_status',
+														'value'   => 'failed',
+														'compare' => '=',
+													),
+												),
+											)
+										)
+									);
+									?>
 									<fieldset>
 										<label>
-											<input type="checkbox" name="feature_booking_ingestion" id="feature_booking_ingestion" value="1" <?php checked( $this->options['feature_booking_ingestion'] ?? '0', '1' ); ?> />
+											<input type="checkbox" name="feature_booking_ingestion" id="feature_booking_ingestion" value="1" <?php checked( $booking_sync_active, true ); ?> />
 											<strong><?php echo esc_html__( 'Enable Real-time Bidirectional Reservation Sync (Active)', 'ejames-channel-sync-homey' ); ?></strong>
 										</label>
-										<p class="description"><?php echo esc_html__( 'Enables real-time bidirectional synchronization between the Homey theme and Beds24. New direct website bookings and payments are pushed immediately to Beds24, while external channel bookings are instantly delivered to Homey via webhooks.', 'ejames-channel-sync-homey' ); ?></p>
+										<p class="description"><?php echo esc_html__( 'Pushes confirmed direct website bookings (guest details, dates, itemized daily rates, fees, discounts, and payments) immediately to Beds24 API v2, while ingesting external channel reservations and cancellations in real time via Beds24 Booking Webhooks.', 'ejames-channel-sync-homey' ); ?></p>
+
+										<label style="display:block; margin-top:10px;">
+											<input type="checkbox" name="push_pending_requests" id="push_pending_requests" value="1" <?php checked( $this->options['push_pending_requests'] ?? '0', '1' ); ?> />
+											<?php echo esc_html__( 'Also push pending ("Under Review") booking requests to Beds24 as "request" status', 'ejames-channel-sync-homey' ); ?>
+										</label>
+										<p class="description"><?php echo esc_html__( 'Leave unchecked to only push confirmed ("Booked") reservations. Enable if you want unapproved applications to immediately hold inventory across OTAs in Beds24 while awaiting host review. Note: Beds24 blocks inventory for "request" bookings and lists them under Bookings > List, but hides "request" bars on the Beds24 Calendar grid until confirmed (or until "Show Request Bookings" is enabled in Beds24 Calendar view settings).', 'ejames-channel-sync-homey' ); ?></p>
 
 										<div class="notice notice-warning inline" style="margin: 12px 0; padding: 10px 14px; background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 4px;">
 											<p style="margin:0; font-size:13px; color:#92400e;">
 												⚠️ <strong><?php echo esc_html__( 'Theme iCal Notice:', 'ejames-channel-sync-homey' ); ?></strong>
-												<?php echo esc_html__( 'Enabling this feature replaces and disables Homey theme\'s native scheduled iCal synchronization. Calendars and reservations will be managed in real-time via the Beds24 webhook below.', 'ejames-channel-sync-homey' ); ?>
+												<?php echo esc_html__( 'Enabling this feature replaces and disables Homey theme\'s native scheduled iCal synchronization and manual iCal UI triggers. Existing historical reservations and past iCal dates are preserved (forward-looking sync only).', 'ejames-channel-sync-homey' ); ?>
 											</p>
 										</div>
 
 										<div id="beds24-webhook-info" style="margin-top: 15px; padding: 14px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px;">
 											<label for="beds24_webhook_url" style="font-weight: 600; display: block; margin-bottom: 6px; color: #1e293b;">
-												🔗 <?php echo esc_html__( 'Beds24 Booking Webhook URL:', 'ejames-channel-sync-homey' ); ?>
+												🔗 <?php echo esc_html__( 'Beds24 Booking Webhook URL (Authenticated):', 'ejames-channel-sync-homey' ); ?>
 											</label>
-											<div style="display: flex; gap: 8px; align-items: center; max-width: 650px;">
-												<input type="text" id="beds24_webhook_url" readonly value="<?php echo esc_url( rest_url( 'channel-sync-homey/v1/beds24-webhook' ) ); ?>" class="large-text code" style="background:#fff; cursor:text;" />
+											<div style="display: flex; gap: 8px; align-items: center; max-width: 720px; flex-wrap: wrap;">
+												<input type="text" id="beds24_webhook_url" readonly value="<?php echo esc_url( $webhook_url ); ?>" class="large-text code" style="background:#fff; cursor:text; flex:1; min-width:280px;" />
 												<button type="button" class="button button-secondary" onclick="navigator.clipboard.writeText(document.getElementById('beds24_webhook_url').value); this.innerText='<?php echo esc_js( __( 'Copied!', 'ejames-channel-sync-homey' ) ); ?>'; setTimeout(() => this.innerText='<?php echo esc_js( __( 'Copy URL', 'ejames-channel-sync-homey' ) ); ?>', 2000);">
 													<?php echo esc_html__( 'Copy URL', 'ejames-channel-sync-homey' ); ?>
 												</button>
+												<button type="button" id="homey-sync-regen-secret-btn" class="button button-secondary">
+													🔑 <?php echo esc_html__( 'Regenerate Secret', 'ejames-channel-sync-homey' ); ?>
+												</button>
 											</div>
 											<p class="description" style="margin-top: 8px;">
-												<?php echo esc_html__( 'Copy this endpoint and paste it in Beds24 under: Properties > Access > Booking Webhook. Select Webhook Version 2 (with JSON payload).', 'ejames-channel-sync-homey' ); ?>
+												<?php echo esc_html__( 'Paste this URL in Beds24 under: Settings > Properties > Access > Booking Webhook. Select Webhook Version 2 (with JSON payload & personal data). Alternatively, pass the secret in a Custom Header named X-Channel-Sync-Secret.', 'ejames-channel-sync-homey' ); ?>
 											</p>
+
+											<div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid #e2e8f0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+												<button type="button" id="homey-sync-pull-bookings-btn" class="button button-secondary" <?php echo ( $beds24_connected && $booking_sync_active ) ? '' : 'disabled'; ?>>
+													⬇️ <?php echo esc_html__( 'Pull Upcoming Bookings from Beds24 Now', 'ejames-channel-sync-homey' ); ?>
+												</button>
+												<button type="button" id="homey-sync-retry-pushes-btn" class="button button-secondary" <?php echo ( $beds24_connected && $booking_sync_active ) ? '' : 'disabled'; ?>>
+													🔁 <?php echo esc_html__( 'Retry Failed Website Pushes', 'ejames-channel-sync-homey' ); ?><?php echo $failed_pushes_count > 0 ? ' (' . esc_html( (string) $failed_pushes_count ) . ')' : ''; ?>
+												</button>
+												<span id="homey-reservations-sync-spinner" class="spinner" style="float:none; margin:0; display:none;"></span>
+											</div>
+											<p class="description" style="margin-top: 6px;">
+												<?php echo esc_html__( 'Use "Pull Upcoming Bookings" once after enabling bidirectional sync to backfill existing future Beds24 bookings into Homey, or anytime to reconcile missed webhooks.', 'ejames-channel-sync-homey' ); ?>
+											</p>
+											<div id="homey-reservations-sync-status" class="homey-sync-status-box" style="display:none; margin-top: 10px; margin-bottom: 0;"></div>
+
+											<?php
+											$ical_backup       = Homey_Channel_Sync_Reservations::get_beds24_ical_backup();
+											$ical_backup_count = count( $ical_backup['slots'] );
+											$ical_backup_time  = (string) $ical_backup['updated_at'];
+											?>
+											<div id="beds24-legacy-ical-manager" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid #cbd5e1;">
+												<strong style="display:block; margin-bottom:6px; color:#1e293b;">
+													🧹 <?php echo esc_html__( 'Beds24 Legacy Homey iCal Import Manager (Disable & 1-Click Restore):', 'ejames-channel-sync-homey' ); ?>
+												</strong>
+												<p class="description" style="margin-top:0; margin-bottom:10px;">
+													<?php echo esc_html__( 'Safely disable old Homey iCal import feeds configured inside Beds24 (Channels > iCal Import) so Beds24 does not duplicate real-time API pushes. Only slots matching your Homey site are modified — third-party feeds (e.g. Whimstay, Airbnb, VRBO) are strictly preserved, and an exact backup snapshot is stored for 1-click restoration. Disabling Bidirectional Reservation Sync or deactivating this plugin automatically restores both Homey\'s native iCal cron and any backed-up Beds24 Homey iCal slots.', 'ejames-channel-sync-homey' ); ?>
+												</p>
+												<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+													<button type="button" id="homey-sync-scan-beds24-ical-btn" class="button button-secondary" <?php echo $beds24_connected ? '' : 'disabled'; ?>>
+														🔍 <?php echo esc_html__( 'Scan Beds24 Homey iCal Feeds', 'ejames-channel-sync-homey' ); ?>
+													</button>
+													<button type="button" id="homey-sync-disable-beds24-ical-btn" class="button button-secondary" style="border-color:#d97706; color:#92400e;" <?php echo $beds24_connected ? '' : 'disabled'; ?>>
+														⏸️ <?php echo esc_html__( 'Disable Homey iCal Imports in Beds24', 'ejames-channel-sync-homey' ); ?>
+													</button>
+													<button type="button" id="homey-sync-restore-beds24-ical-btn" class="button button-secondary" <?php echo ( $beds24_connected && $ical_backup_count > 0 ) ? '' : 'disabled'; ?>>
+														♻️ <?php echo esc_html__( 'Restore Homey iCal Imports in Beds24', 'ejames-channel-sync-homey' ); ?>
+													</button>
+													<span id="homey-beds24-ical-spinner" class="spinner" style="float:none; margin:0; display:none;"></span>
+												</div>
+												<p id="homey-beds24-ical-backup-meta" class="description" style="margin-top: 6px; font-weight: 500; color: #334155;">
+													<?php
+													if ( $ical_backup_count > 0 ) {
+														echo esc_html(
+															sprintf(
+																/* translators: %d: slot count */
+																__( 'Backup saved: %d Homey iCal slot(s)', 'ejames-channel-sync-homey' ),
+																$ical_backup_count
+															)
+														);
+														echo ' (<span class="homey-cs-admin-local-dt" data-utc="' . esc_attr( $ical_backup_time ) . '">' . esc_html( $ical_backup_time ) . '</span>)';
+													} else {
+														echo esc_html__( 'No disabled Homey iCal backup currently stored.', 'ejames-channel-sync-homey' );
+													}
+													?>
+												</p>
+												<div id="homey-beds24-ical-status" class="homey-sync-status-box" style="display:none; margin-top: 10px; margin-bottom: 0;"></div>
+												<div id="homey-beds24-ical-scan-results" style="display:none;"></div>
+											</div>
 										</div>
 									</fieldset>
 								</td>
 							</tr>
 						</table>
+
+						<?php
+						$rate_adj_enabled     = (string) ( $this->options['rate_adjustment_enabled'] ?? '0' );
+						$rate_adj_mode        = (string) ( $this->options['rate_adjustment_mode'] ?? 'percentage' );
+						$rate_adj_value       = (string) ( $this->options['rate_adjustment_value'] ?? '0' );
+						$rate_adj_rounding    = (string) ( $this->options['rate_adjustment_rounding'] ?? 'nearest' );
+						$rate_adj_floor       = (string) ( $this->options['rate_adjustment_min_floor'] ?? '' );
+						$rate_adj_strike      = (string) ( $this->options['rate_adjustment_show_strikethrough'] ?? '0' );
+						$area_rules           = Homey_Channel_Sync_Rate_Adjuster::sanitize_area_rules( $this->options['rate_adjustment_area_rules'] ?? array() );
+						$location_terms       = Homey_Channel_Sync_Rate_Adjuster::get_location_taxonomy_terms();
+						$has_location_terms   = ! empty( $location_terms['listing_city'] ) || ! empty( $location_terms['listing_area'] );
+						$show_promo_notice    = Homey_Channel_Sync_Rate_Adjuster::has_negative_adjustment( $this->options );
+						?>
+
+						<h3 class="homey-sync-card-title" style="margin-top:30px;"><?php echo esc_html__( 'Direct Rate Adjustment (Web Rate Overrides)', 'ejames-channel-sync-homey' ); ?></h3>
+						<p class="description">
+							<?php echo esc_html__( 'Apply a direct-booking discount or markup to synchronized Beds24 nightly rates before writing to Homey. Raw PMS rates are always preserved in post meta for safe rollback.', 'ejames-channel-sync-homey' ); ?>
+						</p>
+
+						<div id="homey-promo-stacking-notice" class="notice notice-warning inline" style="margin: 15px 0; padding: 12px 15px; background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 4px; <?php echo $show_promo_notice ? '' : 'display:none;'; ?>">
+							<p style="margin:0; font-size:13px; color:#92400e;">
+								⚠️ <strong><?php echo esc_html__( 'Promo Code Stacking Reminder:', 'ejames-channel-sync-homey' ); ?></strong>
+								<?php echo esc_html__( 'External promo code or coupon plugins apply on top of the adjusted Homey nightly rate. For example, a -20% web rate adjustment combined with a 20% promo code compounds to a 36% total discount off the raw PMS rate.', 'ejames-channel-sync-homey' ); ?>
+							</p>
+						</div>
+
+						<table class="form-table" style="margin-top:10px;">
+							<tr>
+								<th scope="row"><?php echo esc_html__( 'Enable Web Rate Adjustment', 'ejames-channel-sync-homey' ); ?></th>
+								<td>
+									<fieldset>
+										<label>
+											<input type="checkbox" name="rate_adjustment_enabled" id="rate_adjustment_enabled" value="1" <?php checked( $rate_adj_enabled, '1' ); ?> />
+											<strong><?php echo esc_html__( 'Enable Direct Booking Web Rate Adjustments', 'ejames-channel-sync-homey' ); ?></strong>
+										</label>
+										<p class="description"><?php echo esc_html__( 'Disabled by default for full backward compatibility. Disabling and re-syncing cleanly reverts listings to unadjusted raw PMS rates.', 'ejames-channel-sync-homey' ); ?></p>
+									</fieldset>
+								</td>
+							</tr>
+							<tr>
+								<th scope="row"><label for="rate_adjustment_mode"><?php echo esc_html__( 'Global Adjustment Mode', 'ejames-channel-sync-homey' ); ?></label></th>
+								<td>
+									<select name="rate_adjustment_mode" id="rate_adjustment_mode">
+										<option value="percentage" <?php selected( $rate_adj_mode, 'percentage' ); ?>><?php echo esc_html__( 'Percentage (%)', 'ejames-channel-sync-homey' ); ?></option>
+										<option value="fixed" <?php selected( $rate_adj_mode, 'fixed' ); ?>><?php echo esc_html__( 'Fixed Amount ($ per night)', 'ejames-channel-sync-homey' ); ?></option>
+									</select>
+									<p class="description"><?php echo esc_html__( 'Choose whether the global adjustment is applied as a percentage (e.g., -15%, +10%) or fixed dollar amount per night (e.g., -$15, +$10).', 'ejames-channel-sync-homey' ); ?></p>
+								</td>
+							</tr>
+							<tr>
+								<th scope="row"><label for="rate_adjustment_value"><?php echo esc_html__( 'Global Adjustment Value', 'ejames-channel-sync-homey' ); ?></label></th>
+								<td>
+									<input type="number" step="0.01" name="rate_adjustment_value" id="rate_adjustment_value" value="<?php echo esc_attr( $rate_adj_value ); ?>" class="small-text" style="width: 110px;" />
+									<p class="description"><?php echo esc_html__( 'Signed numeric value: use a negative number for a direct-booking discount (e.g. -15) or a positive number for a markup (e.g. 10). Set to 0 to only adjust specific areas or listings.', 'ejames-channel-sync-homey' ); ?></p>
+								</td>
+							</tr>
+							<tr>
+								<th scope="row"><label for="rate_adjustment_rounding"><?php echo esc_html__( 'Rounding Rule', 'ejames-channel-sync-homey' ); ?></label></th>
+								<td>
+									<select name="rate_adjustment_rounding" id="rate_adjustment_rounding">
+										<option value="nearest" <?php selected( $rate_adj_rounding, 'nearest' ); ?>><?php echo esc_html__( 'Nearest Whole Dollar (Default)', 'ejames-channel-sync-homey' ); ?></option>
+										<option value="floor" <?php selected( $rate_adj_rounding, 'floor' ); ?>><?php echo esc_html__( 'Round Down (Floor)', 'ejames-channel-sync-homey' ); ?></option>
+										<option value="ceil" <?php selected( $rate_adj_rounding, 'ceil' ); ?>><?php echo esc_html__( 'Round Up (Ceil)', 'ejames-channel-sync-homey' ); ?></option>
+										<option value="exact" <?php selected( $rate_adj_rounding, 'exact' ); ?>><?php echo esc_html__( 'Exact (2 Decimal Places)', 'ejames-channel-sync-homey' ); ?></option>
+									</select>
+								</td>
+							</tr>
+							<tr>
+								<th scope="row"><label for="rate_adjustment_min_floor"><?php echo esc_html__( 'Minimum Nightly Rate Floor', 'ejames-channel-sync-homey' ); ?></label></th>
+								<td>
+									<input type="number" step="0.01" min="0" name="rate_adjustment_min_floor" id="rate_adjustment_min_floor" value="<?php echo esc_attr( $rate_adj_floor ); ?>" class="small-text" placeholder="e.g. 50.00" style="width: 110px;" />
+									<p class="description"><?php echo esc_html__( 'Optional global safety guardrail ($). Adjusted nightly rates will never drop below this floor (or <= $0). Overridable per Area/Subarea or Listing.', 'ejames-channel-sync-homey' ); ?></p>
+								</td>
+							</tr>
+							<tr>
+								<th scope="row"><?php echo esc_html__( 'Live Rate Preview', 'ejames-channel-sync-homey' ); ?></th>
+								<td>
+									<div id="homey-global-rate-preview" class="homey-rate-preview-box">
+										<label for="homey-rate-preview-sample" style="font-weight:600; font-size:12px; color:#475569;">
+											<?php echo esc_html__( 'Sample PMS Rate ($):', 'ejames-channel-sync-homey' ); ?>
+										</label>
+										<input type="number" id="homey-rate-preview-sample" value="100.00" step="1" min="1" class="small-text" style="width:90px;" />
+										<div id="homey-global-rate-preview-output" class="homey-rate-preview-result"></div>
+									</div>
+								</td>
+							</tr>
+							<tr>
+								<th scope="row"><?php echo esc_html__( 'Frontend Anchor / Strikethrough Display', 'ejames-channel-sync-homey' ); ?></th>
+								<td>
+									<fieldset>
+										<label>
+											<input type="checkbox" name="rate_adjustment_show_strikethrough" id="rate_adjustment_show_strikethrough" value="1" <?php checked( $rate_adj_strike, '1' ); ?> />
+											<strong><?php echo esc_html__( 'Display struck-through raw PMS rate alongside discounted direct nightly rate', 'ejames-channel-sync-homey' ); ?></strong>
+										</label>
+										<p class="description"><?php echo esc_html__( 'Shows the original PMS rate struck through next to the lower direct nightly rate (e.g., $118 → $94 / night) in listing price headers and daily checkout breakdowns while keeping calendar cells clean.', 'ejames-channel-sync-homey' ); ?></p>
+									</fieldset>
+								</td>
+							</tr>
+						</table>
+
+						<div id="homey-area-rate-rules-section" style="margin-top: 25px; padding-top: 20px; border-top: 1px solid #f0f0f1;">
+							<div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+								<div>
+									<h4 style="margin:0 0 4px 0; font-size:15px; font-weight:600; color:#1d2327;">
+										<?php echo esc_html__( 'Area & Subarea Taxonomy Rate Rules', 'ejames-channel-sync-homey' ); ?>
+									</h4>
+									<p class="description" style="margin:0;">
+										<?php echo esc_html__( 'Target distinct discounts, markups, or exclusions by Area / City (listing_city) or Subarea (listing_area). Precedence: Per-Listing Override > Subarea (listing_area) > Area / City (listing_city) > Global. If a listing matches multiple terms in the same taxonomy, the highest-priority row (#1) wins.', 'ejames-channel-sync-homey' ); ?>
+									</p>
+								</div>
+								<button type="button" id="homey-add-area-rule-btn" class="button button-secondary" <?php echo $has_location_terms ? '' : 'disabled'; ?>>
+									+ <?php echo esc_html__( 'Add Area / Subarea Rule', 'ejames-channel-sync-homey' ); ?>
+								</button>
+							</div>
+
+							<?php if ( ! $has_location_terms ) : ?>
+								<div class="homey-sync-status-box homey-sync-status-info" style="margin-top:12px;">
+									<span><?php echo esc_html__( 'No Homey Area/City (listing_city) or Subarea (listing_area) taxonomy terms were found on this site yet. Add location terms in WordPress to configure market-specific rate rules.', 'ejames-channel-sync-homey' ); ?></span>
+								</div>
+							<?php endif; ?>
+
+							<table class="widefat striped homey-area-rules-table" style="margin-top:12px;">
+								<thead>
+									<tr>
+										<th style="width:55px;"><?php echo esc_html__( 'Priority', 'ejames-channel-sync-homey' ); ?></th>
+										<th style="width:185px;"><?php echo esc_html__( 'Location Taxonomy', 'ejames-channel-sync-homey' ); ?></th>
+										<th style="width:170px;"><?php echo esc_html__( 'Term', 'ejames-channel-sync-homey' ); ?></th>
+										<th style="width:155px;"><?php echo esc_html__( 'Mode', 'ejames-channel-sync-homey' ); ?></th>
+										<th style="width:90px;"><?php echo esc_html__( 'Value', 'ejames-channel-sync-homey' ); ?></th>
+										<th style="width:105px;"><?php echo esc_html__( 'Min Floor ($)', 'ejames-channel-sync-homey' ); ?></th>
+										<th style="width:130px;"><?php echo esc_html__( 'Matched Listings', 'ejames-channel-sync-homey' ); ?></th>
+										<th style="width:155px;"><?php echo esc_html__( 'Preview ($100 PMS)', 'ejames-channel-sync-homey' ); ?></th>
+										<th style="width:95px;"><?php echo esc_html__( 'Actions', 'ejames-channel-sync-homey' ); ?></th>
+									</tr>
+								</thead>
+								<tbody id="homey-area-rules-tbody">
+									<?php if ( empty( $area_rules ) ) : ?>
+										<tr class="homey-area-rules-empty">
+											<td colspan="9" style="text-align:center; padding:18px; color:#64748b;">
+												<?php echo esc_html__( 'No area or subarea rate rules configured. All listings without a per-listing override will inherit the Global adjustment above.', 'ejames-channel-sync-homey' ); ?>
+											</td>
+										</tr>
+									<?php else : ?>
+										<?php foreach ( $area_rules as $idx => $rule ) : ?>
+											<?php
+											$rule_tax   = (string) $rule['taxonomy'];
+											$rule_tid   = (int) $rule['term_id'];
+											$rule_mode  = (string) $rule['mode'];
+											$rule_val   = (string) $rule['value'];
+											$rule_floor = (string) $rule['min_floor'];
+											$tax_terms  = $location_terms[ $rule_tax ] ?? array();
+											?>
+											<tr class="homey-area-rule-row">
+												<td><span class="homey-priority-pill">#<?php echo esc_html( (string) ( $idx + 1 ) ); ?></span></td>
+												<td>
+													<select class="homey-rule-taxonomy" name="rate_adjustment_area_rules[<?php echo esc_attr( (string) $idx ); ?>][taxonomy]">
+														<option value="listing_city" <?php selected( $rule_tax, 'listing_city' ); ?>><?php echo esc_html__( 'Area / City (listing_city)', 'ejames-channel-sync-homey' ); ?></option>
+														<option value="listing_area" <?php selected( $rule_tax, 'listing_area' ); ?>><?php echo esc_html__( 'Subarea (listing_area)', 'ejames-channel-sync-homey' ); ?></option>
+													</select>
+												</td>
+												<td>
+													<select class="homey-rule-term" name="rate_adjustment_area_rules[<?php echo esc_attr( (string) $idx ); ?>][term_id]">
+														<option value=""><?php echo esc_html__( '-- Select Term --', 'ejames-channel-sync-homey' ); ?></option>
+														<?php foreach ( $tax_terms as $term_item ) : ?>
+															<option value="<?php echo esc_attr( (string) $term_item['term_id'] ); ?>" <?php selected( $rule_tid, (int) $term_item['term_id'] ); ?>>
+																<?php echo esc_html( $term_item['name'] ); ?>
+															</option>
+														<?php endforeach; ?>
+													</select>
+												</td>
+												<td>
+													<select class="homey-rule-mode" name="rate_adjustment_area_rules[<?php echo esc_attr( (string) $idx ); ?>][mode]">
+														<option value="percentage" <?php selected( $rule_mode, 'percentage' ); ?>><?php echo esc_html__( 'Percentage (%)', 'ejames-channel-sync-homey' ); ?></option>
+														<option value="fixed" <?php selected( $rule_mode, 'fixed' ); ?>><?php echo esc_html__( 'Fixed ($/night)', 'ejames-channel-sync-homey' ); ?></option>
+														<option value="exclude" <?php selected( $rule_mode, 'exclude' ); ?>><?php echo esc_html__( 'Exclude (Keep Raw PMS Rate)', 'ejames-channel-sync-homey' ); ?></option>
+													</select>
+												</td>
+												<td>
+													<input type="number" step="0.01" class="small-text homey-rule-value" name="rate_adjustment_area_rules[<?php echo esc_attr( (string) $idx ); ?>][value]" value="<?php echo esc_attr( $rule_val ); ?>" style="width:80px;" <?php disabled( $rule_mode, 'exclude' ); ?> />
+												</td>
+												<td>
+													<input type="number" step="0.01" min="0" class="small-text homey-rule-floor" name="rate_adjustment_area_rules[<?php echo esc_attr( (string) $idx ); ?>][min_floor]" value="<?php echo esc_attr( $rule_floor ); ?>" placeholder="<?php echo esc_attr__( 'Global default', 'ejames-channel-sync-homey' ); ?>" style="width:95px;" <?php disabled( $rule_mode, 'exclude' ); ?> />
+												</td>
+												<td class="homey-rule-matched-count"><span class="description">—</span></td>
+												<td class="homey-rule-preview"></td>
+												<td>
+													<div class="homey-rule-actions">
+														<button type="button" class="button button-small homey-rule-move-up" title="<?php echo esc_attr__( 'Move Up', 'ejames-channel-sync-homey' ); ?>">↑</button>
+														<button type="button" class="button button-small homey-rule-move-down" title="<?php echo esc_attr__( 'Move Down', 'ejames-channel-sync-homey' ); ?>">↓</button>
+														<button type="button" class="button button-small homey-rule-remove" title="<?php echo esc_attr__( 'Remove', 'ejames-channel-sync-homey' ); ?>" style="color:#d63638;">✕</button>
+													</div>
+												</td>
+											</tr>
+										<?php endforeach; ?>
+									<?php endif; ?>
+								</tbody>
+							</table>
+						</div>
 
 						<h3 class="homey-sync-card-title" style="margin-top:30px;"><?php echo esc_html__( 'WP-Cron background schedule', 'ejames-channel-sync-homey' ); ?></h3>
 						<p class="description"><?php echo esc_html__( 'Configure the background frequency at which dynamic rates are updated from the Beds24 server.', 'ejames-channel-sync-homey' ); ?></p>
